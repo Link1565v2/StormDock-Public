@@ -16,6 +16,7 @@ static HDC dc; static HBITMAP bmp; static void* bits; static int W, H;
 static ComPtr<ID2D1RenderTarget> rt;
 static Screen scr; static RECT area; static float dpi = 1;
 static int S = 48, Z = 80, barT = 56, len, depth; static const int NEAR_PAD = 4, FAR_PAD = 4;
+static bool waiting = false;        // counting from when the pointer reached the edge, however much it moves along it
 static float hoverTo = -1, hover = -1, zoomK = 0, slideK = 1, slideTo = 0; static bool inside = false, tracking = false, shown = false, full = false, moving = false;
 static int hot = -1, press = -1, dragging = -1, gapAt = -1, hold = 0; static POINT pressAt; static bool dropOver = false;
 static Pix snap; static ComPtr<ID2D1Bitmap> snapBmp, face; static COLORREF faceTint; static int snapT = 0;
@@ -142,11 +143,12 @@ static void blurLine(UINT32* p, int n, int step, int r, std::vector<UINT32>& tmp
     for (int i = 0; i < n; i++) { tmp[i] = 0xFF000000 | a[2] / k << 16 | a[1] / k << 8 | a[0] / k; UINT32 u = at(i + r + 1), v = at(i - r); for (int c = 0; c < 3; c++) a[c] += (int)(u >> c * 8 & 255) - (int)(v >> c * 8 & 255); }
     for (int i = 0; i < n; i++) p[(size_t)i * step] = tmp[i];
 }
+void blurPix(Pix& p, int r) { std::vector<UINT32> t(std::max(p.w, p.h)); for (int n = 0; n < 3; n++) { for (int y = 0; y < p.h; y++) blurLine(&p.px[(size_t)y * p.w], p.w, 1, r, t); for (int x = 0; x < p.w; x++) blurLine(&p.px[x], p.h, p.w, r, t); } }
+static bool afloat() { return cfg.gap > 0 || cfg.glass.tray; }      // a tray shows its front edge even against the side of the screen
 static ID2D1Bitmap* behind() {
     if (cfg.glass.blur == 0 || !snap.w || cfg.mode != MODE_AUTOHIDE || liveBlur) return 0;
     if (!snapBmp) {
-        Pix p = snap; int r = std::max(1, (int)(.254f * barT * cfg.glass.blur / 100 / 4 + .5f)); std::vector<UINT32> t(std::max(p.w, p.h));
-        for (int n = 0; n < 3; n++) { for (int y = 0; y < p.h; y++) blurLine(&p.px[(size_t)y * p.w], p.w, 1, r, t); for (int x = 0; x < p.w; x++) blurLine(&p.px[x], p.h, p.w, r, t); }
+        Pix p = snap; int r = std::max(1, (int)(.254f * barT * cfg.glass.blur / 100 / 4 + .5f)); blurPix(p, r);
         rt->CreateBitmap(D2D1::SizeU(p.w, p.h), p.px.data(), p.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &snapBmp);
     }
     return snapBmp.Get();
@@ -190,7 +192,7 @@ void labelDraw(ID2D1RenderTarget* t, IDWriteTextLayout* l, D2D1_RECT_F q, float 
 static void placeBack(D2D1_RECT_F bar) {                // only used when Windows' own transparency effects are on
     if (!back) return; RECT w; GetWindowRect(wnd, &w); int x = w.left + (int)floorf(bar.left), y = w.top + (int)floorf(bar.top), cx = (int)ceilf(bar.right - bar.left), cy = (int)ceilf(bar.bottom - bar.top);
     bool on = liveBlur && shown && slideK < .02f; if (!on) { ShowWindow(back, SW_HIDE); return; }
-    SetWindowPos(back, view ? view : wnd, x, y, cx, cy, SWP_NOACTIVATE | SWP_SHOWWINDOW); int r = cfg.glass.radius * 2; SetWindowRgn(back, r ? CreateRoundRectRgn(0, 0, cx + 1, cy + 1, r, r) : 0, FALSE);
+    SetWindowPos(back, view ? view : wnd, x, y, cx, cy, SWP_NOACTIVATE | SWP_SHOWWINDOW); if (cfg.glass.tray) { POINT p[4]; int i = 0; for (auto& q : trayShape({ 0, 0, (float)cx, (float)cy }, cfg.edge, 0, 0)) p[i++] = { (int)q.x, (int)q.y }; SetWindowRgn(back, CreatePolygonRgn(p, 4, WINDING), FALSE); return; } int r = cfg.glass.radius * 2; SetWindowRgn(back, r ? CreateRoundRectRgn(0, 0, cx + 1, cy + 1, r, r) : 0, FALSE);
 }
 
 // Test mode only: when each frame reached the screen and how long it took to draw, written to frames.txt on request.
@@ -209,9 +211,9 @@ static bool sliding() { if (landK < 1) return true; for (float g : gaps) if (g >
 static void drawDock() {
     layout(hover, zoomK); float off = slideK * (cfg.gap + barT + shadowReach()); auto R = [&](float a0, float d0, float a1, float d1) { return box(a0, d0 - off, a1, d1 - off); };
     rt->BeginDraw(); rt->Clear(D2D1::ColorF(0, 0));
-    D2D1_RECT_F bar = R(floorf(barA0), (float)cfg.gap, ceilf(barA1), (float)cfg.gap + barT);
-    if (!face || faceTint != glassTint(cfg.glass)) { faceTint = glassTint(cfg.glass); face = glassFace(rt.Get(), box(0, (float)cfg.gap, (float)len, (float)cfg.gap + barT), cfg.edge, cfg.gap > 0, cfg.glass, behind(), box(0, 0, (float)len, (float)snapT)); }
-    drawGlass(rt.Get(), bar, R(0, (float)cfg.gap, (float)len, (float)cfg.gap + barT), cfg.edge, cfg.gap > 0, cfg.glass, face.Get());
+    float out = trayReach(cfg.glass, (float)barT); D2D1_RECT_F bar = R(std::max(0.f, floorf(barA0) - out), (float)cfg.gap, std::min((float)len, ceilf(barA1) + out), (float)cfg.gap + barT);
+    if (!face || faceTint != glassTint(cfg.glass)) { faceTint = glassTint(cfg.glass); face = glassFace(rt.Get(), box(0, (float)cfg.gap, (float)len, (float)cfg.gap + barT), cfg.edge, afloat(), cfg.glass, behind(), box(0, 0, (float)len, (float)snapT)); }
+    drawGlass(rt.Get(), bar, R(0, (float)cfg.gap, (float)len, (float)cfg.gap + barT), cfg.edge, afloat(), cfg.glass, face.Get());
     int lab = -1; int n = 0;
     for (auto& s : slots) {
         n++; if (s.item < 0) {                          // the opening, outlined in the accent colour for something from outside
@@ -246,7 +248,7 @@ struct IconJob { Item item; Str style; UINT gen; int big, rest; bool full, check
 struct IconDone { UINT id, gen; IconRef pic; bool missing, net, offline, last; };
 // Something on another PC gets a picture from its name alone first, then the PC is asked. check: only see whether it has come or gone.
 static void loadOne(Item& i, bool check = false) {
-    if (i.type == IT_SEPARATOR || check && i.checking) return; i.checking = true; auto* j = new IconJob{ i, cfg.iconStyle, iconGen, std::max(S, Z), S, binFull, check && i.pic && !i.pic->level.empty(), hMain }; j->item.pic.reset();
+    if (i.type == IT_SEPARATOR || check && i.checking) return; i.checking = true; auto* j = new IconJob{ i, iconLook(), iconGen, std::max(S, Z), S, binFull, check && i.pic && !i.pic->level.empty(), hMain }; j->item.pic.reset();
     TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE inst, void* p) {
         CallbackMayRunLong(inst); std::unique_ptr<IconJob> j((IconJob*)p); HRESULT co = CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); Str host = j->item.type == IT_SHORTCUT ? netHost(expand(j->item.target)) : Str();
         auto send = [&](bool pic, bool reach, bool offline, bool last) {
@@ -305,7 +307,7 @@ static void showStrip(bool on) {
 }
 
 static void showDock(bool now) {
-    if (full && cfg.hideFull) return; KillTimer(hMain, T_SHOW); if (shown && slideTo == 0) return;
+    if (full && cfg.hideFull) return; KillTimer(hMain, T_SHOW); waiting = false; if (shown && slideTo == 0) return;
     if (!shown) {
         stack(zpos()); if (cfg.mode == MODE_AUTOHIDE) takeSnap(); shown = true; slideK = now ? 0.f : 1.f; hover = hoverTo = -1; zoomK = 0; hot = -1; inside = false; tracking = false;
         for (auto& i : cfg.items) if (i.missing || i.net) loadOne(i, true); if (cfg.indicators) { checkRunning(); SetTimer(hMain, T_RUN, 3000, 0); }
@@ -324,7 +326,7 @@ void dockLayout() {
     if (shown && rt && w == W && h == H && at.left == x && at.top == y && edgeWas == cfg.edge && screenWas == scr.id) face.Reset();      // same place and size: keep the picture, or the dock blinks
     else { freeSurface(); W = w; H = h; SetWindowPos(wnd, zpos(), x, y, w, h, SWP_NOACTIVATE); if (view) SetWindowPos(view, wnd, x, y, w, h, SWP_NOACTIVATE); shapeNow = {}; }
     edgeWas = cfg.edge; screenWas = scr.id;
-    liveBlur = transparencyOn() && cfg.glass.blur > 0;
+    liveBlur = transparencyOn() && cfg.glass.blur > 0 && !cfg.glass.tray;       // Windows can blur past a slanted side, so a tray only uses the picture taken before it slides in
     if (liveBlur && !back) {
         back = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"StormDockBack", L"", WS_POPUP, 0, 0, 10, 10, 0, 0, hInst, 0); struct A { int s, f; DWORD c; int a; } a{ 3, 0, 0, 0 }; struct D { int a; void* p; SIZE_T n; } d{ 19, &a, sizeof a };
         typedef BOOL(WINAPI* F)(HWND, D*); if (auto f = (F)GetProcAddress(GetModuleHandle(L"user32"), "SetWindowCompositionAttribute")) f(back, &d);
@@ -361,11 +363,11 @@ static void animate() { if (!moving) { moving = true; QueryPerformanceCounter(&l
 void dockReveal(bool stay) { showDock(false); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, stay ? 3000 : cfg.hideDelay + 300, 0); }
 void dockHoldOpen(bool on) { hold += on ? 1 : -1; if (on) showDock(false); else if (!hold && cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, cfg.hideDelay + 300, 0); }
 
-void changed() { Str e; static bool told = false; cfg.glass.preset = std::min(2, cfg.glass.preset); if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); uiRefresh(); }
+void changed() { Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); uiRefresh(); }
 
 // ---- launching ----
 // Background threads only. Says so when a path's PC is offline, instead of leaving Windows to wait for it.
-static bool reachable(const Str& path) {
+bool reachable(const Str& path) {
     Str h = netHost(path); static std::atomic<bool> asking{ false }; DWORD keep = 10000;
     for (;;) { if (netUp(h, keep, 3500)) return true; if (asking.exchange(true)) return false; int c = ask(0, h + L" Is Offline", L"It isn't answering on the network, so this can't be opened right now.", { L"Try Again", L"Open Anyway", L"Cancel" }, true); asking = false; if (c == 1) return true; if (c) return false; keep = 0; }
 }
@@ -394,7 +396,7 @@ static void recycle(const std::vector<Str>& f) {
 }
 
 // ---- dropping files in ----
-static std::vector<Str> dropped(IDataObject* o) {
+std::vector<Str> dropped(IDataObject* o) {
     std::vector<Str> v; static UINT url = RegisterClipboardFormat(CFSTR_INETURLW); FORMATETC f{ (CLIPFORMAT)url, 0, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }; STGMEDIUM m{}; ComPtr<IShellItemArray> a;
     FORMATETC hd{ CF_HDROP, 0, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
     if (FAILED(o->QueryGetData(&hd)) && SUCCEEDED(o->GetData(&f, &m))) { if (auto* p = (const wchar_t*)GlobalLock(m.hGlobal)) { size_t n = GlobalSize(m.hGlobal) / 2; v.push_back(Str(p, wcsnlen(p, n))); GlobalUnlock(m.hGlobal); } ReleaseStgMedium(&m); return v; }
@@ -523,7 +525,7 @@ static LRESULT CALLBACK dockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProc(h, m, w, l);
 }
 static LRESULT CALLBACK stripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE; if (m == WM_MOUSEMOVE && !shown) SetTimer(hMain, T_SHOW, std::max(10, cfg.showDelay), 0); if (m == WM_RBUTTONUP) { POINT p; GetCursorPos(&p); dockMenu(p); return 0; }
+    if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE; if (m == WM_MOUSEMOVE && !shown && !waiting) { waiting = true; TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, h, 0 }; TrackMouseEvent(&t); SetTimer(hMain, T_SHOW, std::max(10, cfg.showDelay), 0); } if (m == WM_MOUSELEAVE) { waiting = false; KillTimer(hMain, T_SHOW); } if (m == WM_RBUTTONUP) { POINT p; GetCursorPos(&p); dockMenu(p); return 0; }
     return DefWindowProc(h, m, w, l);
 }
 static LRESULT CALLBACK backProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_PAINT) { PAINTSTRUCT p; HDC d = BeginPaint(h, &p); FillRect(d, &p.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH)); EndPaint(h, &p); return 0; } if (m == WM_ERASEBKGND) return 1; return DefWindowProc(h, m, w, l); }
@@ -540,14 +542,14 @@ bool dockMessage(UINT m, WPARAM w, LPARAM l) {
         if (w == ABN_FULLSCREENAPP) { HWND f = GetForegroundWindow(); if (l && f && MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) != scr.h) return true; full = l != 0; if (!cfg.hideFull) return true; if (full) { shown = false; moving = false; showWindows(false); showStrip(false); } else if (cfg.mode == MODE_AUTOHIDE) showStrip(true); else showDock(false); }
         return true;
     case WM_TIMER:
-        if (w == T_SHOW) { KillTimer(hMain, T_SHOW); POINT p; GetCursorPos(&p); RECT r; GetWindowRect(strip, &r); InflateRect(&r, 1, 1); if (PtInRect(&r, p) && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) dockReveal(false); return true; }
+        if (w == T_SHOW) { KillTimer(hMain, T_SHOW); waiting = false; POINT p; GetCursorPos(&p); RECT r; GetWindowRect(strip, &r); InflateRect(&r, 1, 1); if (PtInRect(&r, p) && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) dockReveal(false); return true; }
         if (w == T_LEAVE) { KillTimer(hMain, T_LEAVE); if (cfg.mode != MODE_AUTOHIDE || hold || dragging >= 0 || !shown || testMode) return true; if (hopping()) { SetTimer(hMain, T_LEAVE, 100, 0); return true; } if (cursorIn()) { if (!tracking) SetTimer(hMain, T_LEAVE, 300, 0); return true; } hideDock(false); return true; }
         if (w == T_RETRY) { KillTimer(hMain, T_RETRY); dockReloadIcons(); return true; } if (w == T_BIN) { KillTimer(hMain, T_BIN); checkBin(); return true; } if (w == T_RUN) { if (shown) checkRunning(); return true; }
     }
     return false;
 }
 
-void dockTaskbarBack() { barReg = false; dockLayout(); }     // Explorer restarted
+void dockTaskbarBack() { barReg = false; dockLayout(); fencesDisplay(); }     // Explorer restarted
 
 static void makeWindows() {
     if (wnd) { RevokeDragDrop(wnd); HWND o = wnd; wnd = 0; DestroyWindow(o); } if (view) DestroyWindow(view); view = 0; shapeNow = {}; tracking = false; DWORD x = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE; int l = area.left, t = area.top;

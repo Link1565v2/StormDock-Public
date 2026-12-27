@@ -78,7 +78,7 @@ static bool decodePicture(const Str& f, int want, Pix& p) {     // .ico too: pic
 
 bool loadIconFile(const Str& spec0, int want, Pix& p) {
     Str spec = expand(spec0), f = spec; int idx = 0;
-    if (!isPicture(f)) { size_t c = spec.rfind(L','); if (c != Str::npos && c > spec.find_last_of(L"\\/") + 0) { f = spec.substr(0, c); idx = _wtoi(spec.c_str() + c + 1); } }
+    if (!isPicture(f)) { size_t c = spec.rfind(L','), b = spec.find_last_of(L"\\/"); if (c != Str::npos && (b == Str::npos || c > b)) { f = spec.substr(0, c); idx = _wtoi(spec.c_str() + c + 1); } }
     if (f.find(L'\\') == Str::npos) { wchar_t s[MAX_PATH]; GetSystemDirectory(s, MAX_PATH); f = Str(s) + L"\\" + f; }
     Str h = netHost(f); if (!h.empty() && !netUp(h, 10000, 4000)) return false;
     if (isPicture(f) && decodePicture(f, want, p)) return true;
@@ -97,15 +97,24 @@ static bool shellIcon(const Str& target, int want, Pix& p, DWORD kind = 0) {    
     if (!p.w) return false; p = fit(p, want); return true;
 }
 // The chosen icon set's picture for one of Windows' own icons, by its number in imageres.dll (or shell32.dll in older sets).
-static bool styled(const Str& style, int im, int sh, int want, Pix& p) {
-    if (style.empty()) return false; Str d = iconSetDir(style) + L"\\";
+const WindowsIcon windowsIcons[] = { { 55, 32, L"Recycle Bin (Empty)" },{ 54, 33, L"Recycle Bin (Full)" },{ 109, 16, L"This PC" },{ 36, 9, L"Windows Drive" },{ 32, 9, L"Other Drives" },{ 35, 8, L"USB Drive" },{ 30, 12, L"CD Or DVD Drive" },{ 33, 10, L"Network Drive" },{ 152, 18, L"Network PC" },{ 143, 86, L"Shared Folder" },{ 3, 4, L"Folder" },
+    { 183, 4, L"Desktop" },{ 112, 4, L"Documents" },{ 184, 4, L"Downloads" },{ 108, 4, L"Music" },{ 113, 4, L"Pictures" },{ 189, 4, L"Videos" },{ 123, 4, L"Your User Folder" },{ 25, 14, L"Web Link" },{ 2, 1, L"Unknown File" } };
+const int windowsIconCount = _countof(windowsIcons);
+Str iconLook() { Str s = cfg.iconStyle; for (auto& w : cfg.winIcons) s += L"|" + std::to_wstring(w.first) + L"=" + w.second; return s; }
+static bool chosen(const Str& look, int im, int want, Pix& p) {
+    Str k = L"|" + std::to_wstring(im) + L"="; size_t a = look.find(k); if (!im || a == Str::npos) return false; a += k.size(); Str f = look.substr(a, look.find(L'|', a) - a); return netHost(expand(f)).empty() && loadIconFile(f, want, p);
+}
+static bool styled(const Str& look, int im, int sh, int want, Pix& p) {
+    if (chosen(look, im, want, p)) return true; Str style = look.substr(0, look.find(L'|')); if (style.empty()) return false; Str d = iconSetDir(style) + L"\\";
     struct { const wchar_t* n; int id; } tries[] = { { L"imageres", im }, { L"shell32", sh } };
     for (auto& t : tries) if (t.id) {
         Str f = d + t.n + L"_" + std::to_wstring(t.id) + L".ico"; if (PathFileExists(f.c_str()) && decodePicture(f, want, p)) return true;
-        f = d + t.n + L".dll"; if (PathFileExists(f.c_str()) && extract(f, -t.id, want, p)) return true;
+        for (auto e : { L".dll", L".dll.mun" }) { f = d + t.n + e; if (PathFileExists(f.c_str()) && extract(f, -t.id, want, p)) return true; }
     }
     return false;
 }
+
+int windowsIcon(const WindowsIcon& w, const Str& look, int want, Pix& p) { return chosen(look, w.im, want, p) ? 1 : styled(look, w.im, w.sh, want, p) ? 2 : loadIconFile(L"imageres.dll,-" + std::to_wstring(w.im), want, p) ? 3 : 0; }
 
 static bool ownFolderIcon(const Str& dir, Str& spec) {      // the icon set in the folder's own properties
     wchar_t v[MAX_PATH]; Str f = dir + (dir.back() == L'\\' ? L"" : L"\\") + L"desktop.ini";
@@ -136,6 +145,11 @@ static bool styledTarget(const Str& style, const Str& t, DWORD attr, int want, P
         Str own; if (!ownFolderIcon(t, own)) return styled(style, 3, 4, want, p); bool sh; int n = stockNumber(own, sh); return n && styled(style, sh ? 0 : n, sh ? n : 0, want, p) || loadIconFile(own, want, p);
     }
     return false;
+}
+
+bool loadThumb(const Str& file, int want, Pix& p) {
+    ComPtr<IShellItemImageFactory> f; HBITMAP b = 0; if (FAILED(SHCreateItemFromParsingName(file.c_str(), 0, IID_PPV_ARGS(&f))) || FAILED(f->GetImage({ want, want }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &b)) || !b) return false;
+    bool ok = fromBitmap(b, p, true); if (!ok && p.w) { for (auto& c : p.px) c |= 0xFF000000; ok = true; } DeleteObject(b); if (ok) p = fit(p, want); return ok;
 }
 
 static bool isAddress(const Str& t) { size_t c = t.find(L"://"); return c != Str::npos && c > 1; }

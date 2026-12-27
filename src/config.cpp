@@ -12,6 +12,27 @@ UINT newId() { static UINT n = 0; return ++n; }
 static Str num(int v) { return std::to_wstring(v); }
 static Str clean(Str s) { for (auto& c : s) if (c == L'\r' || c == L'\n') c = L' '; return s; }
 
+static void fenceText(Str& o, const std::vector<Fence>& fences, const std::vector<LooseIcon>& loose) {
+    auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; }; auto s = [&](const wchar_t* k, const Str& v) { if (!v.empty()) o += Str(k) + L"=" + clean(v) + L"\r\n"; };
+    for (auto& f : fences) {
+        o += L"\r\n[Fence]\r\n"; n(L"Id", f.id); s(L"Title", f.title); s(L"Folder", f.folder); s(L"Screen", f.screen); n(L"X", f.x); n(L"Y", f.y); n(L"Width", f.w); n(L"Height", f.h);
+        n(L"RolledUp", f.rolled); if (f.theme >= 0) n(L"Theme", f.theme); n(L"Colour", f.colour); n(L"Opacity", f.opacity); n(L"Sort", f.sort); n(L"Rules", f.rules); s(L"Match", f.match); for (auto& i : f.items) s(L"Icon", i);
+    }
+    for (auto& l : loose) { o += L"\r\n[LooseIcon]\r\n"; s(L"Path", l.path); s(L"Screen", l.screen); n(L"X", l.x); n(L"Y", l.y); }
+}
+
+static void glassText(Str& o, const Glass& g) {
+    auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; };
+    n(L"Preset", g.preset); n(L"Tint", (int)g.tint); n(L"MatchWindows", g.matchWindows); n(L"Intensity", g.intensity); n(L"Blur", g.blur); n(L"Shine", g.shine); n(L"Border", g.border); n(L"Shadow", g.shadow); n(L"Radius", g.radius); n(L"Classic", g.classic); n(L"Surface", g.surface); n(L"Outline", g.rim); n(L"Tray", g.tray);
+}
+bool sameGlass(const Glass& a, const Glass& b) { Glass x = a, y = b; x.preset = y.preset = 0; Str s, t; glassText(s, x); glassText(t, y); return s == t; }
+static Str fenceLook(const Config& c) {
+    Str o; auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; }; n(L"On", c.fences); n(L"Locked", c.fenceLock); n(L"DoubleClickHides", c.fenceDouble); n(L"OpenWhenPointedAt", c.fencePeek); n(L"IconSize", c.fenceIcon); n(L"DroppedFiles", c.fenceDrop);
+    n(L"MatchDock", c.fenceMatch); n(L"Heading", c.fenceHead); n(L"HeadingAlign", c.fenceAlign); n(L"TextOutline", c.fenceOutline);
+    auto t = [&](const Str& p, const TextLook& l) { if (!l.font.empty()) o += p + L"Font=" + clean(l.font) + L"\r\n"; n((p + L"Size").c_str(), l.size); n((p + L"Weight").c_str(), l.weight); n((p + L"Stretch").c_str(), l.stretch); n((p + L"Italic").c_str(), l.italic); n((p + L"Colour").c_str(), l.colour); }; t(L"Title", c.fenceTitle); t(L"Name", c.fenceNames);
+    o += L"\r\n[FenceGlass]\r\n"; glassText(o, c.fenceGlass); return o;
+}
+
 Str toText(const Config& c) {
     Str o = L"; StormDock settings. A dated copy is kept in the backup folder after every change.\r\n[Dock]\r\n";
     auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; };
@@ -23,10 +44,9 @@ Str toText(const Config& c) {
     s(L"LabelFont", c.labelFont); n(L"LabelSize", c.labelSize); n(L"LabelWeight", c.labelWeight); n(L"LabelStretch", c.labelStretch); n(L"LabelItalic", c.labelItalic);
     n(L"LabelBackground", c.labelBox); n(L"LabelText", c.labelText); n(L"LabelBackColour", c.labelBack);
     if (c.accent >= 0) n(L"Accent", c.accent); s(L"IconStyle", c.iconStyle); s(L"BackupFolder", c.backupDir);
+    if (!c.winIcons.empty()) { o += L"\r\n[WindowsIcons]\r\n"; for (auto& w : c.winIcons) s(num(w.first).c_str(), w.second); }
     o += L"\r\n[Glass]\r\n";
-    const Glass& g = c.glass;
-    n(L"Preset", g.preset); n(L"Tint", (int)g.tint); n(L"MatchWindows", g.matchWindows); n(L"Intensity", g.intensity); n(L"Blur", g.blur);
-    n(L"Shine", g.shine); n(L"Border", g.border); n(L"Shadow", g.shadow); n(L"Radius", g.radius); n(L"Classic", g.classic);
+    glassText(o, c.glass);
     for (auto& i : c.items) {
         o += L"\r\n[Item]\r\n";
         n(L"Type", i.type);
@@ -34,17 +54,31 @@ Str toText(const Config& c) {
         s(L"Title", i.title); s(L"Target", i.target); s(L"Args", i.args); s(L"StartIn", i.dir);
         s(L"Icon", i.icon); s(L"IconFull", i.iconFull); if (i.admin) n(L"Admin", 1);
     }
-    return o + L"\r\n[End]\r\nItems=" + num((int)c.items.size()) + L"\r\n";
+    for (auto& t : c.themes) { o += L"\r\n[Theme]\r\n"; s(L"Name", t.name); n(L"Id", t.id); glassText(o, t.g); }
+    Str look = fenceLook(c); if (!c.fence.empty() || !c.layouts.empty() || look != fenceLook(Config())) {      // nothing here until fences are first used
+        o += L"\r\n[Fences]\r\n" + look;
+        fenceText(o, c.fence, c.loose); for (auto& l : c.layouts) { o += L"\r\n[FenceLayout]\r\n"; s(L"Name", l.name); s(L"Saved", l.when); fenceText(o, l.fences, l.loose); }
+    }
+    return o + L"\r\n[End]\r\nItems=" + num((int)c.items.size()) + L"\r\nFences=" + num((int)c.fence.size()) + L"\r\nLayouts=" + num((int)c.layouts.size()) + L"\r\nThemes=" + num((int)c.themes.size()) + L"\r\n";
+}
+
+// Number 1 was a look StormDock no longer has. Glass keeps its values beside the number, so it goes on as glass changed by hand; a single
+// fence only had the number, so its look becomes one of the person's own themes.
+static void themeNumbers(Config& c) {
+    int top = OWN_THEME - 1; for (auto& t : c.themes) top = std::max(top, t.id < 1000000 ? t.id : 0); for (size_t i = 0; i < c.themes.size(); i++) { auto& t = c.themes[i]; bool bad = t.id < OWN_THEME || t.id >= 1000000; for (size_t j = 0; j < i; j++) if (c.themes[j].id == t.id) bad = true; if (bad) t.id = ++top; if (t.name.empty()) t.name = L"Unnamed Theme"; t.g.preset = t.id; }
+    auto known = [&](int n) { for (auto& t : c.themes) if (t.id == n) return true; return n == 0 || n > 2 && n <= GLASS_LAST; }; int old = 0;
+    auto fix = [&](std::vector<Fence>& v) { for (auto& f : v) { if (f.theme == 1) { if (!old) { OwnTheme t; t.id = old = ++top; t.name = L"Plain Grey Glass"; t.g.preset = old; t.g.tint = RGB(255, 255, 255); t.g.intensity = 39; t.g.blur = t.g.shine = t.g.radius = 0; t.g.classic = true; c.themes.push_back(t); } f.theme = old; } else if (!known(f.theme)) f.theme = -1; } };
+    fix(c.fence); for (auto& l : c.layouts) fix(l.fences); for (auto* g : { &c.glass, &c.fenceGlass }) if (!known(g->preset)) g->preset = 2;
 }
 
 bool fromText(const Str& t, Config& out) {
-    Config c; Str sec; int end = -1; size_t p = 0;
+    Config c; Str sec; int end = -1, endF = -1, endL = -1, endT = -1; size_t p = 0;
     while (p < t.size()) {
         size_t e = t.find(L'\n', p); if (e == Str::npos) e = t.size();
         Str l = t.substr(p, e - p); p = e + 1;
         while (!l.empty() && (l.back() == L'\r')) l.pop_back();
         if (l.empty() || l[0] == L';') continue;
-        if (l[0] == L'[') { sec = l; if (sec == L"[Item]") { c.items.emplace_back(); c.items.back().id = newId(); } continue; }
+        if (l[0] == L'[') { sec = l; if (sec == L"[Item]") { c.items.emplace_back(); c.items.back().id = newId(); } else if (sec == L"[Theme]") c.themes.emplace_back(); else if (sec == L"[FenceLayout]") c.layouts.emplace_back(); else if (sec == L"[Fence]") (c.layouts.empty() ? c.fence : c.layouts.back().fences).emplace_back(); else if (sec == L"[LooseIcon]") (c.layouts.empty() ? c.loose : c.layouts.back().loose).emplace_back(); continue; }
         size_t q = l.find(L'='); if (q == Str::npos) continue;
         Str k = l.substr(0, q), v = l.substr(q + 1); int n = _wtoi(v.c_str());
         auto lim = [&](int a, int b) { return std::min(b, std::max(a, n)); };
@@ -58,26 +92,39 @@ bool fromText(const Str& t, Config& out) {
             else if (k == L"LabelFont") c.labelFont = v.substr(0, 100); else if (k == L"LabelSize") c.labelSize = lim(8, 48); else if (k == L"LabelWeight") c.labelWeight = lim(100, 950); else if (k == L"LabelStretch") c.labelStretch = lim(1, 9);
             else if (k == L"LabelItalic") c.labelItalic = n != 0; else if (k == L"LabelBackground") c.labelBox = n != 0; else if (k == L"LabelText") c.labelText = n & 0xFFFFFF; else if (k == L"LabelBackColour") c.labelBack = n & 0xFFFFFF;
             else if (k == L"Accent") c.accent = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"IconStyle") c.iconStyle = v; else if (k == L"BackupFolder") c.backupDir = v;
-        } else if (sec == L"[Glass]") {
-            Glass& g = c.glass;
-            if (k == L"Preset") g.preset = lim(0, 2); else if (k == L"Tint") g.tint = (COLORREF)n & 0xFFFFFF; else if (k == L"MatchWindows") g.matchWindows = n != 0;
+        } else if (sec == L"[Glass]" || sec == L"[FenceGlass]" || sec == L"[Theme]") {
+            Glass& g = sec == L"[Glass]" ? c.glass : sec == L"[FenceGlass]" ? c.fenceGlass : c.themes.back().g;
+            if (sec == L"[Theme]" && k == L"Name") c.themes.back().name = v.substr(0, 100); else if (sec == L"[Theme]" && k == L"Id") c.themes.back().id = n; else if (k == L"Preset") g.preset = n; else if (k == L"Tint") g.tint = (COLORREF)n & 0xFFFFFF; else if (k == L"MatchWindows") g.matchWindows = n != 0;
             else if (k == L"Intensity") g.intensity = lim(0, 100); else if (k == L"Blur") g.blur = lim(0, 100); else if (k == L"Shine") g.shine = lim(0, 100);
             else if (k == L"Border") g.border = lim(0, 100); else if (k == L"Shadow") g.shadow = lim(0, 100); else if (k == L"Radius") g.radius = lim(0, 40);
-            else if (k == L"Classic") g.classic = n != 0;
+            else if (k == L"Classic") g.classic = n != 0; else if (k == L"Surface") g.surface = lim(0, SURF_WOOD); else if (k == L"Outline") g.rim = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"Tray") g.tray = n != 0;
+        } else if (sec == L"[WindowsIcons]") { int im = _wtoi(k.c_str()); if (im > 0 && im < 100000 && !v.empty() && v.find(L'|') == Str::npos) c.winIcons[im] = v.substr(0, 4000);
         } else if (sec == L"[Item]") {
             Item& i = c.items.back();
             if (k == L"Type") i.type = lim(0, 2); else if (k == L"Title") i.title = v; else if (k == L"Target") i.target = v; else if (k == L"Args") i.args = v;
             else if (k == L"StartIn") i.dir = v; else if (k == L"Icon") i.icon = v; else if (k == L"IconFull") i.iconFull = v; else if (k == L"Admin") i.admin = n != 0;
-        } else if (sec == L"[End]" && k == L"Items") end = n;
+        } else if (sec == L"[Fences]") {
+            if (k == L"On") c.fences = n != 0; else if (k == L"Locked") c.fenceLock = n != 0; else if (k == L"DoubleClickHides") c.fenceDouble = n != 0; else if (k == L"OpenWhenPointedAt") c.fencePeek = n != 0; else if (k == L"IconSize") c.fenceIcon = lim(24, 96); else if (k == L"DroppedFiles") c.fenceDrop = lim(0, 3);
+            else if (k == L"MatchDock") c.fenceMatch = n != 0; else if (k == L"Heading") c.fenceHead = lim(0, 2); else if (k == L"HeadingAlign") c.fenceAlign = lim(0, 2); else if (k == L"TextOutline") c.fenceOutline = n != 0;
+            else { bool ti = k.find(L"Title") == 0; if (!ti && k.find(L"Name") != 0) continue; TextLook& x = ti ? c.fenceTitle : c.fenceNames; Str q = k.substr(ti ? 5 : 4); if (q == L"Font") x.font = v.substr(0, 100); else if (q == L"Size") x.size = lim(8, 32); else if (q == L"Weight") x.weight = lim(100, 950); else if (q == L"Stretch") x.stretch = lim(1, 9); else if (q == L"Italic") x.italic = n != 0; else if (q == L"Colour") x.colour = n < 0 ? -1 : n & 0xFFFFFF; }
+        } else if (sec == L"[FenceLayout]") { if (k == L"Name") c.layouts.back().name = v; else if (k == L"Saved") c.layouts.back().when = v; }
+        else if (sec == L"[Fence]") {
+            Fence& f = (c.layouts.empty() ? c.fence : c.layouts.back().fences).back();
+            if (k == L"Id") f.id = n; else if (k == L"Title") f.title = v; else if (k == L"Folder") f.folder = v; else if (k == L"Screen") f.screen = v; else if (k == L"X") f.x = lim(-20000, 20000); else if (k == L"Y") f.y = lim(-20000, 20000); else if (k == L"Width") f.w = lim(100, 8000); else if (k == L"Height") f.h = lim(80, 8000);
+            else if (k == L"RolledUp") f.rolled = n != 0; else if (k == L"Colour") f.colour = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"Theme") f.theme = n; else if (k == L"Opacity") f.opacity = n == 45 ? -1 : lim(-1, 100); else if (k == L"Sort") f.sort = lim(0, 3); else if (k == L"Rules") f.rules = lim(0, 511); else if (k == L"Match") f.match = v; else if (k == L"Icon") f.items.push_back(v);
+        } else if (sec == L"[LooseIcon]") { LooseIcon& l = (c.layouts.empty() ? c.loose : c.layouts.back().loose).back(); if (k == L"Path") l.path = v; else if (k == L"Screen") l.screen = v; else if (k == L"X") l.x = n; else if (k == L"Y") l.y = n; }
+        else if (sec == L"[End]") { if (k == L"Items") end = n; else if (k == L"Fences") endF = n; else if (k == L"Layouts") endL = n; else if (k == L"Themes") endT = n; }
     }
-    if (end != (int)c.items.size()) return false;      // cut short or damaged
-    out = c; return true;
+    if (end != (int)c.items.size() || endF >= 0 && endF != (int)c.fence.size() || endL >= 0 && endL != (int)c.layouts.size() || endT >= 0 && endT != (int)c.themes.size()) return false;      // cut short or damaged; versions before fences don't have the last two
+    for (auto* v : { &c.fence }) for (size_t i = 0; i < v->size(); i++) for (size_t j = 0; j < i; j++) if ((*v)[i].id == (*v)[j].id || !(*v)[i].id) { int top = 0; for (auto& f : *v) top = std::max(top, f.id); (*v)[i].id = top + 1; break; }
+    for (auto& f : c.fence) if (!f.id) { int top = 0; for (auto& g : c.fence) top = std::max(top, g.id); f.id = top + 1; }
+    themeNumbers(c); out = c; return true;
 }
 
-bool readTextFile(const Str& path, Str& out) {
+bool readTextFile(const Str& path, Str& out, DWORD most) {
     HANDLE h = CreateFile(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD n = GetFileSize(h, 0), got = 0; if (n > 16u << 20) { CloseHandle(h); return false; }
+    DWORD n = GetFileSize(h, 0), got = 0; if (n > most) { CloseHandle(h); return false; }
     std::string b(n, 0); BOOL ok = ReadFile(h, &b[0], n, &got, 0); CloseHandle(h);
     if (!ok || got != n) return false;
     if (n >= 2 && (BYTE)b[0] == 0xFF && (BYTE)b[1] == 0xFE) { out.assign((const wchar_t*)(b.data() + 2), (n - 2) / 2); return true; }
@@ -89,7 +136,7 @@ bool readTextFile(const Str& path, Str& out) {
 }
 
 // Written to a side file, flushed to the disk, then swapped in, so a crash or power cut can't leave half a file.
-static bool writeSafe(const Str& path, const Str& text) {
+bool writeSafe(const Str& path, const Str& text) {
     int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), 0, 0, 0, 0);
     std::string b(n, 0); WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), &b[0], n, 0, 0);
     Str tmp = path + L".new"; DWORD put = 0;
@@ -98,17 +145,6 @@ static bool writeSafe(const Str& path, const Str& text) {
     if (ok) ok = MoveFileEx(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) DeleteFile(tmp.c_str());
     return ok != 0;
-}
-
-Str backupFolder() {
-    if (ownData) return dataDir + L"\\Backups";
-    static Str dir;
-    if (dir.empty()) {                                  // a different folder tree from the settings, so losing one leaves the other
-        PWSTR p = 0;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, 0, &p))) dir = Str(p) + L"\\StormDock Backups"; else dir = dataDir + L"\\Backups";
-        CoTaskMemFree(p);
-    }
-    return dir;
 }
 
 static std::vector<Str> names(const Str& dir) {
@@ -128,11 +164,18 @@ static bool backupTo(const Str& dir, const Str& text, const Str& name) {
     SHCreateDirectoryEx(0, dir.c_str(), 0); if (!writeSafe(dir + name, text)) return false;
     prune(dir); return true;
 }
+// 0 kept in the backup folder, 1 that can't be used just now so it went to the usual one, 2 neither.
+static int keep(const Str& text, const Str& name) { Str d = backupFolder(), u = backupUsual(); return backupTo(d, text, name) ? 0 : !sameFolder(d, u) && backupTo(u, text, name) ? 1 : 2; }
+// Every backup there is to go back to, newest first, as full paths.
+static std::vector<Str> kept() {
+    std::vector<std::pair<Str, Str>> v; for (auto& d : backupPlaces()) for (auto& n : names(d)) { bool in = false; if (d != backupFolder()) for (auto& k : v) in |= k.first == n; if (!in) v.push_back({ n, d + L"\\" + n }); }
+    std::stable_sort(v.begin(), v.end(), [](const std::pair<Str, Str>& a, const std::pair<Str, Str>& b) { return a.first > b.first; }); std::vector<Str> r; for (auto& k : v) r.push_back(k.second); return r;
+}
 
 // The second folder is often on another PC, so its copies are written in the background, in order. Ones that can't be wait for the next change.
 struct Second { Str dir, name, text; }; static std::mutex secondLock; static std::vector<Second> second; static bool secondBusy;
-static void backupSecond(const Str& name, const Str& text) {
-    std::lock_guard<std::mutex> l(secondLock); if (second.size() >= 100) second.erase(second.begin()); second.push_back({ cfg.backupDir, name, text }); if (secondBusy) return; secondBusy = true;
+static void backupSecond(const Str& name, const Str& text, const Str& sub = L"") {
+    std::lock_guard<std::mutex> l(secondLock); if (second.size() >= 100) second.erase(second.begin()); second.push_back({ cfg.backupDir + sub, name, text }); if (secondBusy) return; secondBusy = true;
     TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE in, void*) {
         CallbackMayRunLong(in); bool ok = true;
         for (;;) { Second s; { std::lock_guard<std::mutex> l(secondLock); if (second.empty() || !ok) { secondBusy = false; break; } s = second.front(); second.erase(second.begin()); } ok = netUp(netHost(s.dir), 10000, 6000) && backupTo(s.dir, s.text, s.name); if (!ok) { std::lock_guard<std::mutex> l(secondLock); second.insert(second.begin(), s); } }
@@ -140,32 +183,36 @@ static void backupSecond(const Str& name, const Str& text) {
     }, 0, 0);
 }
 
+bool backupBeside(const Str& name, const Str& text) { Str n = L"\\" + name; size_t c = n.rfind(L'\\'); Str dir = c ? n.substr(0, c) : L""; Str at = backupFolder(); SHCreateDirectoryEx(0, (at + dir).c_str(), 0); bool ok = writeSafe(at + n, text); if (!ok && !sameFolder(at, backupUsual())) { at = backupUsual(); SHCreateDirectoryEx(0, (at + dir).c_str(), 0); ok = writeSafe(at + n, text); } if (!cfg.backupDir.empty()) backupSecond(n.substr(c), text, dir); return ok; }
+bool backupCurrent() { Str t = toText(cfg), old; auto b = names(backupFolder()); return !b.empty() && readTextFile(backupFolder() + L"\\" + b[0], old) && old == t || keep(t, backupName()) < 2; }
+
 bool saveConfig(Str& err) {
     Str t = toText(cfg);
     if (t == lastText) return true;
     SHCreateDirectoryEx(0, dataDir.c_str(), 0);
-    bool a = writeSafe(dataDir + L"\\settings.ini", t), b; Str n = backupName(); b = backupTo(backupFolder(), t, n); if (!cfg.backupDir.empty()) backupSecond(n, t);
+    bool a = writeSafe(dataDir + L"\\settings.ini", t); Str n = backupName(); int b = keep(t, n); if (!cfg.backupDir.empty()) backupSecond(n, t);
     if (!a) err = L"The settings couldn't be saved to " + dataDir + L".";
-    else if (!b) err = L"The settings were saved, but the backup couldn't be written to " + backupFolder() + L".";
+    else if (b == 1) err = L"Your settings are saved. The backup folder " + backupFolder() + L" can't be used just now, so backups are going to " + backupUsual() + L".";
+    else if (b) err = L"The settings were saved, but the backup couldn't be written to " + backupFolder() + L".";
     if (a) lastText = t;
-    return a && b;
+    return a && !b;
 }
 
 std::vector<Backup> listBackups(size_t most) {
-    std::vector<Backup> r; Str dir = backupFolder();
-    for (auto& n : names(dir)) {
+    std::vector<Backup> r;
+    for (auto& p : kept()) {
         if (r.size() >= most) break;
-        Str t; Config c; if (!readTextFile(dir + L"\\" + n, t) || !fromText(t, c)) continue;
-        Str w = n.substr(10, 19); for (size_t i = 11; i < w.size(); i++) if (w[i] == L'-') w[i] = L':';
-        r.push_back({ dir + L"\\" + n, w, (int)c.items.size() });
+        Str t; Config c; if (!readTextFile(p, t) || !fromText(t, c)) continue;
+        Str n = PathFindFileName(p.c_str()), w = n.substr(10, 19); for (size_t i = 11; i < w.size(); i++) if (w[i] == L'-') w[i] = L':';
+        r.push_back({ p, w, (int)c.items.size() });
     }
     return r;
 }
 
 bool loadConfig(Str& note) {
-    Str t; Str f = dataDir + L"\\settings.ini"; bool there = readTextFile(f, t);
+    backupArrive(note); Str t; Str f = dataDir + L"\\settings.ini"; bool there = readTextFile(f, t);
     if (there && fromText(t, cfg)) {      // edited by hand since the last backup? keep a copy of that too
-        lastText = t; auto b = names(backupFolder()); Str old; if (b.empty() || !readTextFile(backupFolder() + L"\\" + b[0], old) || old != t) backupTo(backupFolder(), t, backupName()); return true;
+        lastText = t; auto b = kept(); Str old; if (b.empty() || !readTextFile(b[0], old) || old != t) keep(t, backupName()); return true;
     }
     auto b = listBackups(1);
     if (b.empty()) { if (there) { CopyFile(f.c_str(), (f + L".damaged").c_str(), FALSE); note = L"The settings file was damaged and there was no backup. A copy of it was kept as settings.ini.damaged."; } return false; }
@@ -175,6 +222,7 @@ bool loadConfig(Str& note) {
     Str err; saveConfig(err); return true;
 }
 
-void rememberForUndo() { if (!lastText.empty() && (undo.empty() || undo.back() != lastText)) { undo.push_back(lastText); if (undo.size() > 100) undo.erase(undo.begin()); } }
+static UINT mark; UINT undoMark() { return mark; }
+void rememberForUndo() { if (!lastText.empty() && (undo.empty() || undo.back() != lastText)) { mark++; undo.push_back(lastText); if (undo.size() > 100) undo.erase(undo.begin()); } }
 bool undoAvailable() { return !undo.empty(); }
-bool undoLast() { if (undo.empty()) return false; Str t = undo.back(); undo.pop_back(); return fromText(t, cfg); }
+bool undoLast() { if (undo.empty()) return false; mark++; Str t = undo.back(); undo.pop_back(); return fromText(t, cfg); }

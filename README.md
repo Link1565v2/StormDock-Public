@@ -1,8 +1,20 @@
 # StormDock
 
-A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty. One file, nothing to install.
+A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty, and optional fences to tidy the desktop. Install it, or run it as a single file.
 
-**[Download StormDock.exe](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDock.exe)**, put it in a folder of its own and run it. Windows may warn that it doesn't know the app: choose More Info, then Run Anyway.
+- **[Download The Installer](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDockSetup.exe)** (StormDockSetup.exe): you choose the folder, where backups go, the shortcuts and whether it starts with Windows.
+- **[Download StormDock.exe](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDock.exe)** alone: put it in a folder of its own and run it. Nothing is installed.
+
+Neither has a Windows code-signing certificate, so Windows may warn that it doesn't know the app. If you downloaded it from here and want to go ahead, choose More Info, then Run Anyway. Each release has a `.sha256` file beside each of them to check a download against.
+
+## Installing and uninstalling
+
+- **It installs for your Windows account only** and needs no administrator in the usual folder, `%LOCALAPPDATA%\Programs\StormDock`. StormDock updates itself, so your account must be able to change its folder. If you choose one that needs an administrator, such as Program Files, Windows asks once and Setup lets your account change that one folder. Updates then work as usual.
+- **Installing over a copy you have** closes StormDock, replaces it and opens it again. Your icons and settings are kept, also when you were using StormDock.exe on its own.
+- **Uninstall** from Windows' Settings › Apps. It closes StormDock, puts the normal desktop back if fences are on, and removes the program, its shortcuts and its startup entry. Settings, saved setups, imported icons and backups stay unless you tick them.
+- **Without questions:** `StormDockSetup.exe /VERYSILENT /DIR="C:\Some\Folder"`. Add `/BACKUPS="D:\Some\Folder"` to choose where backups go; ones you already have move there unless you add `/MOVEBACKUPS=no`. The uninstaller, `unins000.exe`, takes `/VERYSILENT`, `/REMOVESETTINGS` and `/REMOVEBACKUPS`.
+
+## Using it
 
 - **Add:** drag files, folders, apps or web links onto the dock, or right-click it. **Move:** drag along the dock. **Remove:** drag away from it, and it goes in a puff of smoke (Settings › Dock can turn that off). Or right-click it and choose Remove This Shortcut. Lock The Dock stops adding and dragging; Undo Last Change brings a removed icon back.
 - **Settings:** right-click the dock or the tray icon. Ctrl+Shift+click an icon runs it as administrator.
@@ -11,9 +23,45 @@ A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Win
 - **Icons:** Settings › Icons › Import Icons takes .ico files, pictures, .dll files and whole folders, and keeps its own copies. A set holding `imageres` or `shell32` icons (as a .dll, or files named like `imageres_3.ico`) can also stand in for Windows' own folder, drive and bin icons.
 - **Moving from ObjectDock:** Import From ObjectDock finds its setup by itself. ObjectDock's files are only read.
 
+## Desktop fences
+
+Fences are titled glass areas on the desktop that hold your icons. They are off until you turn them on in Settings › Fences, where you choose how to begin: icons sorted by type, one fence for everything, or an empty one.
+
+- **Make one:** right-click the dock or tray icon, then Fences › New Fence. Drag icons in, out and between them. Drag the title to move a fence (it lines up with the others; hold Shift to stop that) and the edges to resize it.
+- **Roll up:** double-click the title or use its arrow. A rolled-up fence can open while you point at it. Double-click the bare desktop to hide or show every fence and icon.
+- **Looks:** Settings › Fences › Text And Headings has the fonts, sizes, colours and the heading row: a separate bar, a thin line, or blended into the glass. Fences share the dock's glass unless you give them their own in Settings › Glass. Their blur is a still picture of the wallpaper, so a moving wallpaper stands still behind them.
+- **Right-click a fence** for its own theme, colour, transparency, sort order, and which new icons go there by type or name. Lock Fences holds them all in place. **Right-click an icon** for Windows' own menu.
+- **Folder fences** show what is in a folder, on this PC or another. The network rule above applies to them too.
+- **Moving from Stardock Fences:** Settings › Fences › Import Stardock Fences reads its settings or one of its backups, and changes neither. Names, places, sizes, colours and icons come across; rules, tabs and pages don't. Its format isn't published, so this is built from users' descriptions of it and has only been tried on made-up examples.
+- **Layouts:** save an arrangement of fences and go back to it later. Undo Last Change covers fences as well.
+
+**Your files stay where they are.** Sorting desktop icons into fences only changes StormDock's settings, and removing a fence leaves its icons on the desktop. Files move only when you do it: dragging to or from a folder fence or another folder (StormDock asks Move, Copy or Shortcut unless you change that), or renaming or deleting an icon.
+
+**Windows' own icons are hidden, not moved,** while fences are on, and come back when fences are turned off or StormDock closes or crashes. A small second StormDock process sees to that. If both are ended at the same moment, the icons stay hidden until StormDock next starts or you restart Explorer. Their positions are saved in `Documents\StormDock Backups\Desktop Icons` when fences are first turned on; Settings › Fences › Put Icons Back restores them.
+
+## Themes
+
+Settings › Themes has 14 looks for the dock, the fences or both: Windows 7 glass, and others in the style of ObjectDock, RocketDock and RK Launcher (slanted trays, metal, carbon, wood, gloss and crystal). They are drawn by StormDock and use none of those programs' pictures. Settings › Glass changes any part of one.
+
+**Your own themes:** when you like what you've made, choose Save As A Theme in Settings › Glass. It appears first in Settings › Themes, under Your Own, and works for the dock, the fences and single fences. Its ⋯ button renames or deletes it; saving again under the same name replaces it.
+
+## Saved setups
+
+Settings › Saved Setups keeps how StormDock is set up under a name, so you can go back to it or move it to another PC. Saved setups are also in the menu you get by right-clicking the dock.
+
+- **Save Settings As:** pick a name and what to keep: icons and their order, the look, position and behaviour, and fences.
+- **Use one:** you see what's in it and choose which parts to use. Your settings are backed up first, and Undo Last Change goes back in one step.
+- **Save Over, Rename and Delete** are beside each one. Saving over and deleting ask first, and can be undone until StormDock closes. Each version is also kept in the backup folder, in `Saved Setups`.
+- **Export** puts one or more setups, your own themes or what you're using now in one `.stormdock` file. The pictures your icons use can go with them. **The file includes the names and locations of your shortcuts, folders and fences**, so share it only with people who may see those.
+- **Import** shows what's in the file before anything changes, including what isn't on this PC. Those icons are kept, so they work once the program or file is there. Your own folders, such as Desktop and Documents, are matched to the other PC's.
+
+Exports don't include the files and programs themselves, the backup folders, the update choice, Start With Windows, Hardware Acceleration or saved fence layouts. A setups file can't run anything, and a damaged one, or one from a newer StormDock, is refused. Shortcuts in it can point to anything, though, so look through the list if it came from someone else.
+
 ## Settings and backups
 
-Settings are in `%APPDATA%\StormDock\settings.ini`, as plain text. Every change is written safely and also saved as a dated copy in `Documents\StormDock Backups`: the newest 300, then the last from each day. If the settings are missing or damaged at start, the newest good backup is put back.
+Settings are in `%APPDATA%\StormDock\settings.ini`, as plain text. Every change is written safely and also saved as a dated copy in `Documents\StormDock Backups`, or another folder you choose: the newest 300, then the last from each day. If the settings are missing or damaged at start, the newest good backup is put back.
+
+**Where backups go is up to you.** Choose the folder in Setup, or in Settings › Backups with Change…, and StormDock offers to move the ones you have. Each is copied and checked before the old one is removed. The folder has to be on this PC; one on the network can hold the second copy instead. If the folder can't be used, such as on an unplugged drive, StormDock tells you and backups go to `Documents\StormDock Backups` until it's back. The choice is kept in the registry, under `HKEY_CURRENT_USER\Software\StormDock`, so it's still known if the settings are lost.
 
 ## Updates
 
@@ -21,18 +69,18 @@ Settings › Updates looks at this repository's releases: Install Automatically,
 
 A download must come from this repository over HTTPS and match the size and SHA-256 GitHub gives for it, its release's version and, once a signing key is set, StormDock's signature. The old exe is kept beside the new one as `StormDock.old.exe`; if the new one doesn't start within 30 seconds, the old one is put back. Settings aren't touched, and the last result is in `update.ini` beside them. If StormDock can't write to its own folder it says so and changes nothing.
 
-**Making a release:** the version is in `src\version.h`. `tools\release.ps1 -NewKey` makes the signing key, once. `tools\release.ps1 -Version 1.1.0 -Notes "- What's new"` builds and prepares `release\1.1.0`; `-Publish` puts it on GitHub after asking. To test the updater without GitHub: `StormDock.exe --test --data <folder> --update-feed http://127.0.0.1:<port>/latest`.
+**Making a release:** the version is in `src\version.h`. `tools\release.ps1 -NewKey` makes the signing key, once. `tools\release.ps1 -Version 1.1.0 -Notes "- What's new"` builds and prepares `release\1.1.0`, with the installer and a checksum for each; `-Publish` puts it on GitHub after asking. To test the updater without GitHub: `StormDock.exe --test --data <folder> --update-feed http://127.0.0.1:<port>/latest`.
 
 ## Building
 
-`.\build.ps1` (Visual Studio C++ tools). `tools\make_icon.ps1` redraws the icon from `branding\stormdock.svg`. For testing, `StormDock.exe --data <folder>` uses separate settings and backups.
+`.\build.ps1` (Visual Studio C++ tools). `.\build.ps1 -Setup` also builds the installer from `installer\setup.iss`, with [Inno Setup 6](https://jrsoftware.org/isinfo.php); `tools\make_setup_art.ps1` redraws its pictures. `tools\make_icon.ps1` redraws the icon from `branding\stormdock.svg`. For testing, `StormDock.exe --data <folder>` uses separate settings and backups.
 
 ## No warranty
 
 StormDock is provided **as is, with no warranty of any kind**, and you use it **at your own risk**. The StormDock authors aren't liable for any loss or damage from using it. The full terms are sections 15 and 16 of the [AGPL-3.0](LICENSE).
 
-On your PC it writes its settings, imported icons and backups to the folders above, plus a second backup folder if you choose one. Start With Windows adds one startup entry for your account, and Always Visible keeps a strip of the screen free while it runs. Files dropped on its Recycle Bin go to Windows' Recycle Bin, and Empty Recycle Bin deletes what's in there for good. Unless Updates is Off, it contacts GitHub about once a day to look for a new version. Installing one, which only happens when you press Update or have chosen Install Automatically, replaces StormDock.exe and keeps the previous one beside it.
+On your PC it writes its settings, saved setups, imported icons and backups to the folders above, plus a second backup folder if you choose one. A backup folder of your own choice is noted in the registry. Start With Windows adds one startup entry for your account, and Always Visible keeps a strip of the screen free while it runs. Fences, if you turn them on, hide Windows' own desktop icons while StormDock runs. Moving, copying, renaming or deleting a file in a fence does the same to the real file. Files dropped on its Recycle Bin go to Windows' Recycle Bin, and Empty Recycle Bin deletes what's in there for good. Unless Updates is Off, it contacts GitHub about once a day to look for a new version. Installing one, which only happens when you press Update or have chosen Install Automatically, replaces StormDock.exe and keeps the previous one beside it.
 
 ## Licence
 
-[AGPL-3.0](LICENSE). StormDock uses only what comes with Windows and Visual Studio's C++ tools; no other libraries, fonts or icon sets are included.
+[AGPL-3.0](LICENSE). StormDock uses only what comes with Windows and Visual Studio's C++ tools; no other libraries, fonts or icon sets are included. The installer is made with Inno Setup, under [its own licence](https://jrsoftware.org/files/is/license.txt).

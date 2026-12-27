@@ -134,8 +134,18 @@ static bool readBack(const Str& f, std::string& o) { HANDLE h = CreateFile(f.c_s
 static bool move(const Str& a, const Str& b, int tries = 15) {      // virus scanners like to hold a new file for a moment
     for (;;) { if (MoveFileEx(a.c_str(), b.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true; DWORD e = GetLastError(); if (--tries <= 0 || (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION)) { SetLastError(e); return false; } Sleep(200); }
 }
+// Windows' own record of a copy put here by the installer (installer\setup.iss has the same number), or 0 when this one wasn't.
+static HKEY installed(REGSAM how) {
+    HKEY k; if (RegOpenKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7C1E5B0A-2F64-4D39-A8B1-53D6E90F4C27}_is1", 0, KEY_QUERY_VALUE | how, &k)) return 0;
+    wchar_t b[1024]; DWORD n = sizeof b; Str at; if (!RegGetValue(k, 0, L"InstallLocation", RRF_RT_REG_SZ, 0, b, &n)) at = b; while (!at.empty() && at.back() == L'\\') at.pop_back(); if (!at.empty() && !_wcsicmp(at.c_str(), folder().c_str())) return k; RegCloseKey(k); return 0;
+}
+static void noteVersion() {         // the installer wrote its own version there, and an update since then has changed it
+    HKEY k = installed(KEY_SET_VALUE); if (!k) return; wchar_t b[64]; DWORD n = sizeof b, a = VER_A, i = VER_B; if (RegGetValue(k, 0, L"DisplayVersion", RRF_RT_REG_SZ, 0, b, &n) || wcscmp(b, appVersion)) {
+        RegSetValueEx(k, L"DisplayVersion", 0, REG_SZ, (const BYTE*)appVersion, (DWORD)(wcslen(appVersion) + 1) * 2); for (auto v : { L"VersionMajor", L"MajorVersion" }) RegSetValueEx(k, v, 0, REG_DWORD, (BYTE*)&a, 4); for (auto v : { L"VersionMinor", L"MinorVersion" }) RegSetValueEx(k, v, 0, REG_DWORD, (BYTE*)&i, 4);
+    } RegCloseKey(k);
+}
 static void cantWrite(Result& x) {
-    DWORD e = GetLastError(); if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL) x.err = L"There isn't enough space on the disk for the new version."; else { x.folder = true; x.err = L"StormDock can't change files in its own folder:\n" + folder() + L"\nMove StormDock.exe to a folder you can change, such as one in Documents, and start it from there."; }
+    DWORD e = GetLastError(); if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL) x.err = L"There isn't enough space on the disk for the new version."; else { x.folder = true; x.err = L"StormDock can't change files in its own folder:\n" + folder(); if (HKEY k = installed(0)) { RegCloseKey(k); x.err += L"\nRun StormDock's Setup again to put that right, or to choose another folder."; } else x.err += L"\nMove StormDock.exe to a folder you can change, such as one in Documents, and start it from there."; }
 }
 
 static void install(Result& x) {
@@ -204,6 +214,7 @@ bool updateArg(PWSTR* a, int n, int& i) {
     else if (s == L"--update-feed" && i + 1 < n) { Str u = a[++i]; if (testMode && starts(u, L"http://127.0.0.1:")) { feed = u; testRoot = u.substr(0, u.find(L'/', 7)) + L"/"; } } else return false; return true;
 }
 void updateStart() {
+    noteVersion();
     WNDCLASS c{}; c.lpfnWndProc = upProc; c.hInstance = hInst; c.lpszClassName = L"StormDockUpdate"; RegisterClass(&c); hUp = CreateWindowEx(0, L"StormDockUpdate", 0, 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hInst, 0); bool test = !testRoot.empty();
     failedBefore = recall(L"Failed"); if (!healthName.empty()) { health = OpenEvent(EVENT_MODIFY_STATE, FALSE, healthName.c_str()); SetTimer(hUp, 2, 3000, 0); } if (healthName.empty()) DeleteFile(beside(L"new").c_str()), DeleteFile(beside(L"failed").c_str());       // left by a download that was interrupted
     nextCheck = GetTickCount64() + (test ? 2000 : 60000); if (!testMode || test) SetCoalescableTimer(hUp, 1, test ? 1000 : 60000, 0, test ? 0 : 20000);       // other test copies don't look by themselves
