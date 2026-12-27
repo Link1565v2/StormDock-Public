@@ -2,7 +2,7 @@
 
 A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty. One file, nothing to install.
 
-**[Download StormDock.exe](https://github.com/Link1565v2/StormDock/releases/latest/download/StormDock.exe)**, put it in a folder of its own and run it. Windows may warn that it doesn't know the app: choose More Info, then Run Anyway.
+**[Download StormDock.exe](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDock.exe)**, put it in a folder of its own and run it. Windows may warn that it doesn't know the app: choose More Info, then Run Anyway.
 
 - **Add:** drag files, folders, apps or web links onto the dock, or right-click it. **Move:** drag along the dock. **Remove:** drag away from it, and it goes in a puff of smoke (Settings › Dock can turn that off). Or right-click it and choose Remove This Shortcut. Lock The Dock stops adding and dragging; Undo Last Change brings a removed icon back.
 - **Settings:** right-click the dock or the tray icon. Ctrl+Shift+click an icon runs it as administrator.

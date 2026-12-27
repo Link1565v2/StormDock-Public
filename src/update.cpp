@@ -18,8 +18,8 @@
 #pragma comment(lib, "version.lib")
 
 const wchar_t* const appVersion = L"" VERSION_TEXT;
-static const wchar_t* ASSETS = L"https://github.com/Link1565v2/StormDock/releases/download/";
-static Str feed = L"https://api.github.com/repos/Link1565v2/StormDock/releases/latest", testRoot;       // testRoot: --update-feed, for tests, on this PC only
+static const wchar_t* ASSETS = L"https://github.com/Link1565v2/";       // the account, not the repository: renaming that must not stop updates, and the signature is what proves a file
+static Str feed = L"https://api.github.com/repos/Link1565v2/StormDock-Public/releases/latest", testRoot;       // testRoot: --update-feed, for tests, on this PC only
 
 struct Release { Str version, url, sha, sigUrl, notes; size_t size = 0; };
 struct Result { bool install = false, ok = false, folder = false, network = false; Str err; Release rel; };

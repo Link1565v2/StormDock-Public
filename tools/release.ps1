@@ -12,7 +12,7 @@ The private key is kept outside this folder, which is public on GitHub. Back it 
 param([string]$Version, [string]$Notes, [switch]$NewKey, [switch]$Unsigned, [switch]$Publish,
     [string]$KeyFile = "$([Environment]::GetFolderPath('MyDocuments'))\StormDock Release Key\stormdock-release-key.pem")
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot; $header = "$root\src\version.h"; $repo = 'Link1565v2/StormDock'
+$root = Split-Path $PSScriptRoot; $header = "$root\src\version.h"; $repo = 'Link1565v2/StormDock-Public'
 
 function Set-Header([string]$Pattern, [string]$Value) {
     $t = [IO.File]::ReadAllText($header); if ($t -notmatch $Pattern) { throw "src\version.h doesn't have the line expected: $Pattern" }
