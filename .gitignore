@@ -1,0 +1,12 @@
+# Built files
+/dist/
+/obj/
+/release/
+
+# Never published: logs, crash dumps, anyone's own settings, signing keys
+*.log
+*.log.*
+logs/
+*.dmp
+*.ini
+*.pem
