@@ -31,7 +31,7 @@ std::vector<Str> backupPlaces() {       // everywhere to look for backups to put
 
 // StormDock's own files in a backup folder, by the names it gives them. Anything else in there belongs to someone else.
 std::vector<Str> backupFiles(const Str& dir) {
-    static const wchar_t* const own[][2] = { { L"", L"StormDock \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.ini" }, { L"Desktop Icons\\", L"Icons \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?.txt" }, { L"Saved Setups\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.stormdock" }, { L"Saved Setups\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\? (Deleted).stormdock" }, { L"Window Skins\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.stormskin" } };
+    static const wchar_t* const own[][2] = { { L"", L"StormDock \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.ini" }, { L"Desktop Icons\\", L"Icons \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?.txt" }, { L"Windows Icons\\", L"First \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?.txt" }, { L"Windows Icons\\", L"Icons \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?.txt" }, { L"Saved Setups\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.stormdock" }, { L"Saved Setups\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\? (Deleted).stormdock" }, { L"Window Skins\\", L"* \?\?\?\?-\?\?-\?\? \?\?-\?\?-\?\?-\?\?\?.stormskin" } };
     std::vector<Str> v; for (auto& o : own) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((dir + L"\\" + o[0] + o[1]).c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) v.push_back(Str(o[0]) + f.cFileName); while (FindNextFile(h, &f)); FindClose(h); } return v;
 }
 static bool bytes(const Str& f, std::string& o) { HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return false; DWORD n = GetFileSize(h, 0), got = 0; bool ok = n != INVALID_FILE_SIZE; if (ok) { o.resize(n); ok = ReadFile(h, &o[0], n, &got, 0) && got == n; } CloseHandle(h); return ok; }
@@ -46,7 +46,7 @@ static bool copyAll(const Str& from, const Str& to, std::vector<Str>& done) {
     }
     if (!ok) { for (auto& b : made) DeleteFile(b.c_str()); done.clear(); } return ok;
 }
-static void takeAway(const Str& from, const std::vector<Str>& done) { for (auto& n : done) DeleteFile((from + L"\\" + n).c_str()); for (auto s : { L"\\Desktop Icons", L"\\Saved Setups", L"\\Window Skins", L"" }) RemoveDirectory((from + s).c_str()); }     // folders only when they're empty
+static void takeAway(const Str& from, const std::vector<Str>& done) { for (auto& n : done) DeleteFile((from + L"\\" + n).c_str()); for (auto s : { L"\\Desktop Icons", L"\\Windows Icons", L"\\Saved Setups", L"\\Window Skins", L"" }) RemoveDirectory((from + s).c_str()); }     // folders only when they're empty
 
 bool backupSetFolder(const Str& to, bool move, Str& err) {
     Str from = backupFolder(); if (sameFolder(from, to)) return true; HCURSOR was = SetCursor(LoadCursor(0, IDC_WAIT)); std::vector<Str> done; bool ok = false; SHCreateDirectoryEx(0, to.c_str(), 0); Str probe = to + L"\\StormDock check.tmp";

@@ -11,10 +11,10 @@
 #pragma comment(linker, "/EXPORT:SkinHook=_SkinHook@12")
 #endif
 
-template<class T> static T max(T a, T b) { return a > b ? a : b; } static int max(int a, LONG b) { return a > b ? a : (int)b; }
+template<class T> static T max(T a, T b) { return a > b ? a : b; } template<class T> static T min(T a, T b) { return a < b ? a : b; } static int max(int a, LONG b) { return a > b ? a : (int)b; }
 static HINSTANCE me; static UINT mOn, mOff; static SRWLOCK lock = SRWLOCK_INIT; static HWND all[256]; static HANDLE dock, waiting; static DWORD dockId; static bool pinned;
 struct Look { DWORD dock; UINT32 gen; HANDLE map; const SkinData* d; LONG refs; }; static Look looks[8];
-struct Win { HWND h; Look* look; bool explorer, active, over; int hot, down; SIZE shaped; bool shapedMax; const SkinScale* fontFor; HFONT font; int deep; bool dead; Look* old[8]; };     // deep: how many calls are using it; a program's own code can let other messages in half way through one, so nothing is let go until they are all done
+struct Win { HWND h; Look* look; bool explorer, controls, active, over; int hot, down; SIZE shaped; bool shapedMax; const SkinScale* fontFor; HFONT font; int deep; bool dead; Look* old[8]; };     // deep: how many calls are using it; a program's own code can let other messages in half way through one, so nothing is let go until they are all done
 
 static Look* takeLook(DWORD pid, UINT32 gen) {
     AcquireSRWLockExclusive(&lock); Look *r = 0, *room = 0; for (auto& k : looks) if (k.d && k.dock == pid && k.gen == gen) r = &k; else if (!k.d) room = &k;
@@ -30,6 +30,7 @@ static bool watchDock(DWORD pid) {
 static bool listed(HWND h, bool in) { bool ok = false; AcquireSRWLockExclusive(&lock); for (auto& k : all) if (k == (in ? 0 : h)) { k = in ? h : 0; ok = true; break; } ReleaseSRWLockExclusive(&lock); return ok; }
 
 #include "inside.h"
+#include "controls.h"
 // ---- the frame's size ----
 static bool framed(HWND h) { return (GetWindowLong(h, GWL_STYLE) & WS_CAPTION) == WS_CAPTION && !IsIconic(h); }      // some programs take their title bar away to fill the screen
 static bool ownSize(Win* v) { LONG s = GetWindowLong(v->h, GWL_STYLE), x = GetWindowLong(v->h, GWL_EXSTYLE); return v->explorer || (s & WS_THICKFRAME) && !(s & (WS_VSCROLL | WS_HSCROLL)) && !(x & (WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) && !GetMenu(v->h); }       // else Windows' own sizes, so menus, scroll bars and fixed dialogs fit as before
@@ -73,30 +74,31 @@ static void again(HWND h) { SetWindowPos(h, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSI
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR ref);
 static void leave(Win* v, bool dying) {
-    HWND h = v->h; if (v->dead) return; v->dead = true; RemoveWindowSubclass(h, proc, 0x5D0C); RemoveProp(h, SKIN_PROP); listed(h, false); if (!dying) { SetWindowRgn(h, 0, FALSE); DWORD p = DWMNCRP_USEWINDOWSTYLE; DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p, sizeof p); again(h); }
+    HWND h = v->h; if (v->dead) return; v->dead = true; if (v->controls) { v->controls = false; if (!dying) menuBack(h, false); controlsOut(h, dying); } RemoveWindowSubclass(h, proc, 0x5D0C); RemoveProp(h, SKIN_PROP); listed(h, false); if (!dying) { SetWindowRgn(h, 0, FALSE); DWORD p = DWMNCRP_USEWINDOWSTYLE; DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p, sizeof p); again(h); }
 }
 static void done(Win* v) { if (--v->deep) return; for (auto& k : v->old) if (k) { dropLook(k); k = 0; } if (!v->dead) return; if (v->font) DeleteObject(v->font); dropLook(v->look); HeapFree(GetProcessHeap(), 0, v); }
 static void join(HWND h, DWORD pid, LPARAM l) {        // l: which look, and whether this is one of Explorer's windows
-    UINT32 gen = (UINT32)l >> 1; if (!pinned) { HMODULE q; pinned = GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)proc, &q) != 0; if (!pinned) return; }       // before anything else: it stays until the program ends, so nothing can call code that has gone
+    UINT32 word = (UINT32)l >> 1, gen = word >> 1; if (!pinned) { HMODULE q; pinned = GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)proc, &q) != 0; if (!pinned) return; }       // before anything else: it stays until the program ends, so nothing can call code that has gone
     if (!watchDock(pid)) return; Look* k = takeLook(pid, gen); if (!k) return; Win* v = (Win*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Win)); if (!v || !listed(h, true)) { if (v) HeapFree(GetProcessHeap(), 0, v); dropLook(k); return; }
     v->h = h; v->look = k; v->explorer = l & 1; v->active = GetActiveWindow() == h && GetForegroundWindow() == h; if (!SetWindowSubclass(h, proc, 0x5D0C, (DWORD_PTR)v)) { listed(h, false); dropLook(k); HeapFree(GetProcessHeap(), 0, v); return; }
-    SetProp(h, SKIN_PROP, (HANDLE)(UINT_PTR)gen); DWORD p = DWMNCRP_DISABLED; DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p, sizeof p); again(h);
+    SetProp(h, SKIN_PROP, (HANDLE)(UINT_PTR)word); DWORD p = DWMNCRP_DISABLED; DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p, sizeof p); if (word & 1) v->controls = controlsIn(h, pid, gen); bool with = v->controls; again(h); if (with && IsWindow(h)) redrawIn(h);        // v may be gone by now
 }
 
 static LRESULT handle(Win* v, HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == mOff) { leave(v, false); return 1; }
-    if (m == mOn) { UINT32 gen = (UINT32)l >> 1; if (v->look->dock == (DWORD)w && v->look->gen == gen || !watchDock((DWORD)w)) return 1; if (Look* k = takeLook((DWORD)w, gen)) { Look* was = v->look; for (auto& o : v->old) if (!o) { o = was; break; } v->look = k; v->fontFor = 0; v->shaped = {}; SetProp(h, SKIN_PROP, (HANDLE)(UINT_PTR)gen); again(h); } return 1; }
+    if (m == mOn) { UINT32 word = (UINT32)l >> 1, gen = word >> 1; if ((UINT_PTR)GetProp(h, SKIN_PROP) == word && v->look->dock == (DWORD)w || !watchDock((DWORD)w)) return 1; if (Look* k = takeLook((DWORD)w, gen)) { Look* was = v->look; for (auto& o : v->old) if (!o) { o = was; break; } v->look = k; v->fontFor = 0; v->shaped = {}; SetProp(h, SKIN_PROP, (HANDLE)(UINT_PTR)word); bool had = v->controls; if (word & 1) { bool more = controlsIn(h, (DWORD)w, gen); if (had && more) in->users--; v->controls = had || more; } else if (had) { v->controls = false; menuBack(h, false); controlsOut(h, true); } again(h); if (had || v->controls) redrawIn(h); } return 1; }
+    if (v->controls && (m == 0x91 || m == 0x92) && menuRow(h, m, l)) return 0;
     switch (m) {
     case WM_NCCALCSIZE: {
         RECT *r = (RECT*)l, a = *r; LRESULT q = DefSubclassProc(h, m, w, l); if (v->dead || !framed(h) || !ownSize(v)) return q; const SkinScale* s = scaleOf(v); if (IsZoomed(h)) { MONITORINFO i{ sizeof i }; RECT c = a; if (GetMonitorInfo(MonitorFromRect(&a, MONITOR_DEFAULTTONEAREST), &i)) IntersectRect(&c, &a, &i.rcMonitor); *r = { c.left, c.top + s->cap, c.right, c.bottom }; } else *r = { a.left + s->side, a.top + s->cap, a.right - s->side, a.bottom - s->foot };
         if (r->bottom < r->top) r->bottom = r->top; if (r->right < r->left) r->right = r->left; return 0;
     }
     case WM_NCPAINT: {
-        if (!framed(h)) break; if (!ownSize(v)) { RECT r; GetWindowRect(h, &r); RECT u = usual(h); r.left += u.left; r.top += u.top; r.right -= u.right; r.bottom -= u.bottom; HRGN in = CreateRectRgnIndirect(&r); if (w > 1) CombineRgn(in, in, (HRGN)w, RGN_AND); DefSubclassProc(h, m, (WPARAM)in, l); DeleteObject(in); }        // Windows still draws the menu and scroll bars
+        if (!framed(h)) break; if (!ownSize(v)) { RECT r; GetWindowRect(h, &r); RECT u = usual(h); r.left += u.left; r.top += u.top; r.right -= u.right; r.bottom -= u.bottom; HRGN in = CreateRectRgnIndirect(&r); if (w > 1) CombineRgn(in, in, (HRGN)w, RGN_AND); if (v->controls) menuBack(h, true); DefSubclassProc(h, m, (WPARAM)in, l); DeleteObject(in); if (v->controls) menuLine(h); }        // Windows still draws the menu and scroll bars
         paint(v); return 0;
     }
     case 0xAE: case 0xAF: if (!framed(h)) break; paint(v); return 0;             // Windows drawing a title bar by another way
-    case WM_NCACTIVATE: { v->active = w != 0; if (!framed(h)) break; LRESULT r = DefSubclassProc(h, m, w, -1); paint(v); return r; }
+    case WM_NCACTIVATE: { v->active = w != 0; if (!framed(h)) break; LRESULT r = DefSubclassProc(h, m, w, -1); if (v->controls) menuLine(h); paint(v); return r; }
     case WM_NCHITTEST: { bool ours; LRESULT r = where(v, l, ours); if (ours) return r; break; }
     case WM_NCMOUSEMOVE: { if (!framed(h)) break; int q = buttonOf(w); if (v->down && !(GetKeyState(VK_LBUTTON) & 0x8000)) v->down = 0; if (q != v->hot) { v->hot = q; paint(v); } if (!v->over) { TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE | TME_NONCLIENT, h }; v->over = TrackMouseEvent(&t) != 0; } if (q) return 0; break; }
     case WM_NCMOUSELEAVE: v->over = false; if (v->hot || v->down) { v->hot = v->down = 0; paint(v); } break;
@@ -104,7 +106,7 @@ static LRESULT handle(Win* v, HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NCLBUTTONUP: if (int q = framed(h) ? buttonOf(w) : 0) { bool go = v->down == q; v->down = 0; paint(v); if (go) PostMessage(h, WM_SYSCOMMAND, q == 1 ? SC_MINIMIZE : q == 3 ? SC_CLOSE : IsZoomed(h) ? SC_RESTORE : SC_MAXIMIZE, l); return 0; } break;
     case WM_SETTEXT: case WM_SETICON: case WM_THEMECHANGED: case WM_SYSCOLORCHANGE: { LRESULT r = DefSubclassProc(h, m, w, l); paint(v); return r; }
     case WM_WINDOWPOSCHANGED: { auto* p = (WINDOWPOS*)l; UINT fl = p->flags; LRESULT r = DefSubclassProc(h, m, w, l); if (v->dead) return r; shape(v); if (!(fl & SWP_NOSIZE) || fl & SWP_FRAMECHANGED || v->look->d->wallAt && !(fl & SWP_NOMOVE)) paint(v); return r; }
-    case WM_STYLECHANGED: case WM_DPICHANGED: { LRESULT r = DefSubclassProc(h, m, w, l); if (!v->dead) { v->shaped.cy = -2; shape(v); } return r; }
+    case WM_STYLECHANGED: case WM_DPICHANGED: { if (m == WM_DPICHANGED && v->controls && in) in->dpi = LOWORD(w); LRESULT r = DefSubclassProc(h, m, w, l); if (!v->dead) { v->shaped.cy = -2; shape(v); } return r; }
     case WM_NCDESTROY: { leave(v, true); return DefSubclassProc(h, m, w, l); }
     }
     return DefSubclassProc(h, m, w, l);

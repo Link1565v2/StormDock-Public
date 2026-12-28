@@ -13,6 +13,8 @@ struct WindowSkin {
     int height = 30, border = 4, radius = 7, size = 13, weight = 700; bool centre = false, italic = false; Str font = L"Trebuchet MS";
     std::map<int, SkinPic> pics; UINT64 picSum = 0;                                                 // see SKIN_PICS
 };
+inline bool skin9x(const WindowSkin& s) { return s.buttons == 2 && (s.look == L"win98" || s.look == L"win95"); }      // Windows 98's and 95's own sizes, font and Start menu
+inline bool skinVista(const WindowSkin& s) { return s.glass && s.look == L"vista"; }      // Vista's own bar, buttons and Start menu, in whatever colour
 extern const wchar_t* const SKIN_PICS[]; extern const int SKIN_PIC_COUNT;
 const std::vector<WindowSkin>& skinsBuiltIn();
 std::vector<WindowSkin> skinsAll();                                              // the person's own first
@@ -25,6 +27,11 @@ bool skinRead(const Str& file, WindowSkin&, Str& why);
 Pix skinSample(const WindowSkin&, int w, int h, float k, const wchar_t* title);  // a little window wearing it
 void skinRecolour(WindowSkin&, UINT32 main);                                     // the whole frame in shades of one colour
 UINT32 skinMain(const WindowSkin&); void skinButtonColour(WindowSkin&, UINT32, bool close);      // both of a button's shades from one colour
+// The Start button on the skinned taskbar: cfg.skinStart is "" for the skin's own, a word for one of StormDock's round ones, or a picture's file
+struct StartOrb { Str id, name; }; std::vector<StartOrb> startOrbs(); bool startBuiltIn(const Str&); std::vector<Str> startMine(); bool startImport(const Str& file, Str& made); bool startDelete(const Str&); bool startRead(const Str& file, Pix&);
+Pix skinStartSample(const Str& skin, const Str& id, int high, int state, int w, int h, float k); bool skinTones(const WindowSkin&, UINT32& main, UINT32& start);
+const Str& skinNow();                                                             // the look in use: Windows being dark can have its own
+bool windowsDark();
 struct SkinStatus { bool on = false; int framed = 0, coloured = 0; Str wrong; }; SkinStatus skinsStatus();
 struct SkinApp { Str exe, title; int kind; };                                    // kind: as in skinrules.h, before the person's choices
 std::vector<SkinApp> skinApps();

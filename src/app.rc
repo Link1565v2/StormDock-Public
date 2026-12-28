@@ -8,6 +8,11 @@
 10 RCDATA "../obj/StormSkin64.dll"
 11 RCDATA "../obj/StormSkin32.dll"
 12 RCDATA "../obj/StormSkinHelper32.exe"
+// The Start button's pictures, StormDock's own
+20 RCDATA "../branding/start/orb-glass.png"
+21 RCDATA "../branding/start/orb-storm.png"
+22 RCDATA "../branding/start/orb-chrome.png"
+23 RCDATA "../branding/start/bolt.png"
 1 VERSIONINFO
 FILEVERSION VER_A,VER_B,VER_C,0
 PRODUCTVERSION VER_A,VER_B,VER_C,0

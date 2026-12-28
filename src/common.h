@@ -119,7 +119,8 @@ struct Config {
     int fenceDock = 0;              // which dock's glass; 0, or one that's gone, means the first
     TextLook fenceTitle{ L"", 13, 600 }, fenceNames;
     std::vector<Fence> fence; std::vector<LooseIcon> loose; std::vector<FenceLayout> layouts;
-    bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinRows = true, skinInside = true; Str skinStart; bool skinSaid = false; Str skin = L"xp-blue"; std::vector<Str> skinSkip, skinJust;      // window skins: which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on
+    bool startOn = false, startKey = true, startButton = true, startAtButton = true, startSeeded = false; int startLook = 0; std::vector<std::pair<Str, Str>> startPins; std::vector<Str> startHide;      // the Start menu. startLook: 0 goes by the window skin, 1 Windows 7, 2 Windows XP, 3 Vista, 4 Windows 98. startPins: what opens it, and its name
+    bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinPins = true, skinRows = true, skinInside = true, skinControls = false; std::vector<Str> skinPlain; Str skinStart; int skinStartHigh = 0; bool skinSaid = false; Str skin = L"xp-blue", skinDark; std::vector<std::pair<Str, Str>> skinFor; std::vector<Str> skinSkip, skinJust;      // window skins: which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on. skinDark: the look while Windows is dark, "" for the same one. skinFor: programs with a look of their own, and which
 };
 
 struct Accent { UINT32 accent, ink, logo; };        // as shown on the dark windows: the colour, text on it, the logo's bolt
@@ -272,6 +273,7 @@ void fencesSaveIcons(HWND owner);
 void fencesImported(HWND owner, const std::vector<Fence>&, bool add);
 
 // skins.cpp: window skins, on other programs' windows
+void startApply(); void startStop(); bool startMessage(UINT, WPARAM, LPARAM); int startNow();      // startmenu.cpp
 void skinsApply();                                  // the settings changed
 void skinsStop();
 void skinsTurn(bool on);

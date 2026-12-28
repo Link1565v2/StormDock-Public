@@ -113,6 +113,7 @@ static bool shellIcon(const Str& target, int want, Pix& p, DWORD kind = 0) {    
     }
     if (!p.w) return false; p = fit(p, want); return true;
 }
+bool typeIcon(const Str& ext, int want, Pix& p) { return shellIcon(L"a" + ext, want, p, FILE_ATTRIBUTE_NORMAL); }        // what Windows shows for a kind of file
 // The chosen icon set's picture for one of Windows' own icons, by its number in imageres.dll (or shell32.dll in older sets).
 const WindowsIcon windowsIcons[] = { { 55, 32, L"Recycle Bin (Empty)" },{ 54, 33, L"Recycle Bin (Full)" },{ 109, 16, L"This PC" },{ 36, 9, L"Windows Drive" },{ 32, 9, L"Other Drives" },{ 35, 8, L"USB Drive" },{ 30, 12, L"CD Or DVD Drive" },{ 33, 10, L"Network Drive" },{ 152, 18, L"Network PC" },{ 143, 86, L"Shared Folder" },{ 3, 4, L"Folder" },
     { 183, 4, L"Desktop" },{ 112, 4, L"Documents" },{ 184, 4, L"Downloads" },{ 108, 4, L"Music" },{ 113, 4, L"Pictures" },{ 189, 4, L"Videos" },{ 123, 4, L"Your User Folder" },{ 25, 14, L"Web Link" },{ 2, 1, L"Unknown File" } };

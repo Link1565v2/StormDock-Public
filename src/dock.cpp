@@ -3,6 +3,7 @@
 #include "iconsets.h"
 #include <set>
 #include <atomic>
+#include <mutex>
 #include <d3d11.h>
 #include <d2d1_1.h>
 #include <dxgi1_3.h>
@@ -80,16 +81,33 @@ void openLocation(const Item& i) {
         if (reachable(*t)) { if (PIDLIST_ABSOLUTE d = ILCreateFromPath(t->c_str())) { SHOpenFolderAndSelectItems(d, 0, 0, 0); ILFree(d); } else ask(0, L"That Can't Be Found", *t, { L"OK" }, true); } if (SUCCEEDED(co)) CoUninitialize();
     }, new Str(expand(i.target)), 0);
 }
+// Windows opens a folder that is already open by going to its window. When that window is in plain view already, nothing would be seen to happen, so
+// this says to open another. Background threads only.
+static bool inView(HWND h) {
+    DWORD gone = 0; RECT r; if (!IsWindowVisible(h) || IsIconic(h)) return false; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &gone, sizeof gone); if (gone) return false; if (GetForegroundWindow() == h) return true;
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) return false; int seen = 0;
+    for (int x = 1; x < 10; x += 2) for (int y = 1; y < 10; y += 2) { HWND t = WindowFromPoint({ r.left + (r.right - r.left) * x / 10, r.top + (r.bottom - r.top) * y / 10 }); DWORD p = 0; if (t) GetWindowThreadProcessId(t, &p); if (t && (GetAncestor(t, GA_ROOT) == h || p == GetCurrentProcessId())) seen++; }       // a dock over it doesn't count as hiding it
+    return seen >= 22;
+}
+static bool folderInView(const Str& path, bool& folder) {
+    ComPtr<IShellItem> s; SFGAOF a = 0; PIDLIST_ABSOLUTE id = 0; if (FAILED(SHCreateItemFromParsingName(path.c_str(), 0, IID_PPV_ARGS(&s))) || FAILED(s->GetAttributes(SFGAO_FOLDER, &a)) || !(a & SFGAO_FOLDER) || FAILED(SHGetIDListFromObject(s.Get(), &id))) return false; folder = true;
+    ComPtr<IShellWindows> w; ComPtr<IDispatch> d; VARIANT at, none; VariantInit(&at); VariantInit(&none); long l = 0; UINT n = ILGetSize(id); void* to;
+    if (SAFEARRAY* v = SafeArrayCreateVector(VT_UI1, 0, n)) { if (SUCCEEDED(SafeArrayAccessData(v, &to))) { memcpy(to, id, n); SafeArrayUnaccessData(v); } at.vt = VT_ARRAY | VT_UI1; at.parray = v; } ILFree(id);
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellWindows, 0, CLSCTX_ALL, IID_PPV_ARGS(&w)))) w->FindWindowSW(&at, &none, SWC_BROWSER, &l, 0, &d); VariantClear(&at); if (!l) return false;
+    struct Look { wchar_t name[300]; bool seen; } k{}; HWND h = GetAncestor((HWND)(LONG_PTR)l, GA_ROOT); if (!h || !InternalGetWindowText(h, k.name, 300)) return false;
+    EnumWindows([](HWND h, LPARAM p) -> BOOL { auto& k = *(Look*)p; wchar_t c[40], t[300]; if (GetClassName(h, c, 40) && !wcscmp(c, L"CabinetWClass") && InternalGetWindowText(h, t, 300) && !wcscmp(t, k.name) && inView(h)) k.seen = true; return !k.seen; }, (LPARAM)&k); return k.seen;       // there can be several of the same folder: any of them in view will do
+}
 void launch(const Item& i, bool admin) {
     AllowSetForegroundWindow(ASFW_ANY);
     if (i.type == IT_BIN) { ShellExecute(0, 0, L"explorer.exe", L"shell:RecycleBinFolder", 0, SW_SHOWNORMAL); return; } if (i.type != IT_SHORTCUT) return;
-    auto* c = new Item(i); c->pic.reset(); c->admin = i.admin || admin;
+    static Str last; static ULONGLONG lastAt; static std::mutex m; bool twice; { std::lock_guard<std::mutex> l(m); twice = last == i.target && GetTickCount64() - lastAt <= GetDoubleClickTime(); last = i.target; lastAt = GetTickCount64(); }      // a double-click on a folder opens one window, not two
+    auto* c = new Item(i); c->pic.reset(); c->admin = i.admin || admin; c->id = twice;
     TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE in, void* p) {
         CallbackMayRunLong(in); std::unique_ptr<Item> i((Item*)p); HRESULT co = CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); Str t = expand(i->target), a = expand(i->args), d = expand(i->dir);
         if (!reachable(t)) { if (SUCCEEDED(co)) CoUninitialize(); return; }
         if (d.empty() && PathIsFileSpec(t.c_str()) == FALSE && t.find(L"shell:") != 0 && t.find(L"://") == Str::npos && t.rfind(L'\\') != Str::npos && t.rfind(L'\\') > 2) d = t.substr(0, t.rfind(L'\\'));
         if (!d.empty() && d.find(L"\\\\") != 0 && netHost(d).empty() && !PathIsDirectory(d.c_str()) || !d.empty() && !netUp(netHost(d), 10000, 3500)) d.clear();
-        SHELLEXECUTEINFO e{ sizeof e }; e.fMask = SEE_MASK_NOASYNC; e.lpVerb = i->admin ? L"runas" : 0; e.lpFile = t.c_str(); e.lpParameters = a.empty() ? 0 : a.c_str(); e.lpDirectory = d.empty() ? 0 : d.c_str(); e.nShow = SW_SHOWNORMAL; ShellExecuteEx(&e); if (SUCCEEDED(co)) CoUninitialize();
+        SHELLEXECUTEINFO e{ sizeof e }; e.fMask = SEE_MASK_NOASYNC; e.lpVerb = i->admin ? L"runas" : 0; e.lpFile = t.c_str(); e.lpParameters = a.empty() ? 0 : a.c_str(); e.lpDirectory = d.empty() ? 0 : d.c_str(); e.nShow = SW_SHOWNORMAL; bool folder = false, more = !i->admin && a.empty() && folderInView(t, folder); if (folder && i->id) { if (SUCCEEDED(co)) CoUninitialize(); return; } if (more) { e.lpVerb = L"opennewwindow"; e.fMask |= SEE_MASK_FLAG_NO_UI; } if (!ShellExecuteEx(&e) && more) { e.lpVerb = 0; e.fMask = SEE_MASK_NOASYNC; ShellExecuteEx(&e); } if (SUCCEEDED(co)) CoUninitialize();
     }, c, 0);
 }
 
@@ -666,7 +684,7 @@ void dockHoldOpen(bool on, int id) {
     for (auto& k : docks) if (!id || k->id == id) { if (on) k->showDock(false); else if (!k->held_() && k->my().mode == MODE_AUTOHIDE) k->leaveIn(k->my().hideDelay + 300); }
 }
 void dockClosing(int id, int at, bool separator) { if (Dock* k = dockFind(id)) k->closing(at, separator); }
-void changed() { iconsFollow(cfg); Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); skinsApply(); uiRefresh(); }
+void changed() { iconsFollow(cfg); Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); skinsApply(); startApply(); uiRefresh(); }
 
 // Messages the main window passes on. True when it was for the docks.
 bool dockMessage(UINT m, WPARAM w, LPARAM l) {

@@ -485,7 +485,7 @@ end;
 
 function HasBackups(Dir: String): Boolean;
 begin
-  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock') or AnyLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin');
+  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Windows Icons', '* ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock') or AnyLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin');
 end;
 
 // A folder of their own, not loose among other things.
@@ -778,7 +778,7 @@ begin
     Place(Form, Head, 'What Should Be Kept?', ScaleX(20), W, Y);
     Y := Y + ScaleY(8);
     Text := TNewStaticText.Create(Form);
-    Place(Form, Text, 'StormDock closes, and your desktop goes back to normal if you use fences. Your settings, saved setups, imported icons and backups stay on this PC, ready if you install it again, unless you tick them here.', ScaleX(20), W, Y);
+    Place(Form, Text, 'StormDock closes, and your desktop and Windows'' icons go back to how they were if you use fences or System Icons. Your settings, saved setups, imported icons and backups stay on this PC, ready if you install it again, unless you tick them here.', ScaleX(20), W, Y);
     Y := Y + ScaleY(14);
     Settings := TNewCheckBox.Create(Form);
     Tick(Form, Settings, 'Also delete my settings, saved setups and imported icons', W, Y);
@@ -869,6 +869,9 @@ begin
   DeleteLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini*');
   DeleteLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt*');
   RemoveDir(Dir + '\Desktop Icons');
+  DeleteLike(Dir + '\Windows Icons', 'First ????-??-?? ??-??-??.txt*');
+  DeleteLike(Dir + '\Windows Icons', 'Icons ????-??-?? ??-??-??.txt*');
+  RemoveDir(Dir + '\Windows Icons');
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???.stormdock*');
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-??? (Deleted).stormdock*');
   RemoveDir(Dir + '\Saved Setups');
@@ -886,6 +889,27 @@ begin
   RemoveDir(ExpandConstant('{userappdata}\StormDock\Skin Parts'));
 end;
 
+function IconState: String;
+begin
+  Result := ExpandConstant('{localappdata}\StormDock Windows Icons');
+end;
+
+// Windows' icons go back to what they were before StormDock's, while StormDock.exe is still here to do it. Its copies of the icons are only
+// deleted once nothing points at them, so whatever happens Windows is never left with icons that are gone.
+procedure PutIconsBack;
+var
+  Ask, Reg: String;
+  Code: Integer;
+begin
+  if UsualRunning or not DirExists(IconState) then Exit;
+  if not UninstallSilent then Ask := ' ask';           // ordinary folders are changed for the whole PC, so Windows asks for an administrator
+  Reg := IconState + '\Put Back What I Had.reg';
+  if Exec(ExpandConstant('{app}\StormDock.exe'), '--windows-icons uninstall' + Ask, '', SW_HIDE, ewWaitUntilTerminated, Code) and ((Code = 0) or (Code = 1)) then
+    Log('Windows'' icons: ' + IntToStr(Code))
+  else if FileExists(Reg) and Exec(ExpandConstant('{sys}\reg.exe'), 'import "' + Reg + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Windows'' icons, from the .reg file: ' + IntToStr(Code));
+end;
+
 procedure RemoveData;
 var
   Dir: String;
@@ -895,6 +919,15 @@ begin
     DeleteLike(Dir, 'settings.ini*');
     DeleteLike(Dir, 'update.ini');
     DelTree(Dir + '\Icon Sets', True, True, True);
+    DelTree(Dir + '\System Icons', True, True, True);
+    // (while Windows still uses an icon in there, the way back stays too)
+    DeleteLike(IconState + '\Tray', '*.ico');
+    RemoveDir(IconState + '\Tray');
+    if not DirExists(IconState + '\In Use') then begin
+      DeleteLike(IconState, '*.txt*');
+      DeleteLike(IconState, 'Put Back *.reg*');
+      RemoveDir(IconState);
+    end;
     DeleteLike(Dir + '\Setups', '*.stormdock');
     DeleteLike(Dir + '\Setups', '*.stormdock.new');
     DeleteLike(Dir + '\Setups', '*.stormdock.damaged');
@@ -921,6 +954,7 @@ var
 begin
   if Step = usUninstall then begin
     ShowDesktopIcons;
+    PutIconsBack;
     RemoveSkinParts;
     // Its own startup entry, not one for a copy kept somewhere else.
     if RegQueryStringValue(HKCU, RunKey, 'StormDock', S) and SameFile(RemoveQuotes(S), ExpandConstant('{app}\StormDock.exe')) then begin

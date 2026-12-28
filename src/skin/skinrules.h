@@ -31,8 +31,8 @@ inline int skinOutside(HWND h, const SkinProc& p) {        // for a window nothi
 }
 // What this window can take, before the person's own choices
 inline int skinKind(HWND h, const SkinProc& p) {
-    if (!skinWindow(h) || p.higher) return SK_NONE; LONG s = GetWindowLong(h, GWL_STYLE), x = GetWindowLong(h, GWL_EXSTYLE); if (p.never) return skinOutside(h, p); if (GetProp(h, SKIN_PROP)) return p.exe == L"explorer.exe" ? SK_EXPLORER : SK_FRAME; wchar_t c[64] = L""; GetClassName(h, c, 64);
-    if (x & (WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYOUTRTL | WS_EX_CONTEXTHELP) || !wcscmp(c, L"ApplicationFrameWindow")) return skinOutside(h, p); if (x & WS_EX_LAYERED) { COLORREF k; BYTE a; DWORD f; if (!GetLayeredWindowAttributes(h, &k, &a, &f)) return SK_COLOUR; }
+    if (!skinWindow(h) || p.higher) return SK_NONE; LONG s = GetWindowLong(h, GWL_STYLE), x = GetWindowLong(h, GWL_EXSTYLE); if (p.never) return skinOutside(h, p); wchar_t c[64] = L""; GetClassName(h, c, 64); if (GetProp(h, SKIN_PROP)) return p.exe == L"explorer.exe" && !wcscmp(c, L"CabinetWClass") ? SK_EXPLORER : SK_FRAME;
+    if (x & (WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYOUTRTL) || !wcscmp(c, L"ApplicationFrameWindow")) return skinOutside(h, p); if (x & WS_EX_LAYERED) { COLORREF k; BYTE a; DWORD f; if (!GetLayeredWindowAttributes(h, &k, &a, &f)) return SK_COLOUR; }
     if (!wcscmp(c, L"CabinetWClass") && p.exe == L"explorer.exe") return SK_EXPLORER; HRGN r = CreateRectRgn(0, 0, 0, 0); int rg = GetWindowRgn(h, r); DeleteObject(r); if (rg != ERROR) return SK_COLOUR;        // a shape of its own
     if (s & WS_MINIMIZE) return SK_NONE; RECT w, i; if (!GetWindowRect(h, &w) || !GetClientRect(h, &i)) return SK_NONE; MapWindowPoints(h, 0, (POINT*)&i, 2); RECT u{}; AdjustWindowRectExForDpi(&u, s & ~(WS_VSCROLL | WS_HSCROLL), FALSE, x, GetDpiForWindow(h)); return i.top - w.top < -u.top / 2 ? skinOutside(h, p) : SK_FRAME;       // the program draws where the title bar would be
 }
@@ -40,7 +40,8 @@ inline int skinKind(HWND h, const SkinProc& p) {
 // Windows' own taskbar is hidden while the skinned one shows, and marked first, so that whichever part of StormDock is left can put it back
 #define WRAP_PROP L"StormDockWrap"                                               // on a window with a frame round it: 1, 2 = made room at the top by getting shorter, 4 = by moving down, and from bit 8 how much
 #define TRAY_PROP L"StormDockHid"
-template<class F> inline void skinTrays(F f) { if (HWND t = FindWindow(L"Shell_TrayWnd", 0)) f(t); for (HWND t = 0; (t = FindWindowEx(0, t, L"Shell_SecondaryTrayWnd", 0)) != 0;) f(t); }
+#define SKIN_TRAY L"StormDockTray"                                               // the name of our own window of that class (tray.h), which is never one of them
+template<class F> inline void skinTrays(F f) { for (HWND t = 0; (t = FindWindowEx(0, t, L"Shell_TrayWnd", 0)) != 0;) { WCHAR n[20]; if (!InternalGetWindowText(t, n, 20) || wcscmp(n, SKIN_TRAY)) { f(t); break; } } for (HWND t = 0; (t = FindWindowEx(0, t, L"Shell_SecondaryTrayWnd", 0)) != 0;) f(t); }
 #define TRAY_ROOM L"StormDockRoom"                                               // on Windows' taskbar while a shorter one stands in for it: how far down windows may reach on its screen, plus 2^24 so it is never 0
 inline void skinRoomSaid(HMONITOR on, int was, int now) {        // Windows won't pass on WM_SETTINGCHANGE unless it is waited for, so StormDock has a message of its own. Full-size windows are moved, as Explorer would have
     struct Q { HMONITOR on; int was, now; } q{ on, was, now }; EnumWindows([](HWND h, LPARAM l) -> BOOL { auto& q = *(Q*)l; WCHAR c[64] = L""; GetClassName(h, c, 64); if (!wcsncmp(c, L"Shell_", 6) || !wcscmp(c, L"Progman") || !wcscmp(c, L"WorkerW")) return TRUE; if (!wcscmp(c, L"StormDockMain")) PostMessage(h, WM_SKIN_ROOM, 0, 0);
