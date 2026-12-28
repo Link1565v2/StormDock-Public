@@ -38,6 +38,7 @@ struct Pix { int w = 0, h = 0; std::vector<UINT32> px; };          // premultipl
 struct IconPix {                                                   // one icon at the sizes the dock draws
     std::vector<Pix> level;                                        // largest first; the last is the resting size
     std::vector<ComPtr<ID2D1Bitmap>> bmp;                          // made from level when first drawn
+    UINT by = 0;                                                   // which dock made them
 };
 typedef std::shared_ptr<IconPix> IconRef;
 
@@ -86,26 +87,36 @@ struct FenceLayout { Str name, when; std::vector<Fence> fences; std::vector<Loos
 struct TextLook { Str font; int size = 12, weight = 400, stretch = 5; bool italic = false; int colour = -1; };       // font "" = Segoe UI, colour -1 = white or dark, whichever shows up on the glass
 enum { HEAD_BAR, HEAD_LINE, HEAD_BLEND };
 
-struct Config {
+// One dock: where it is, how it looks and behaves, and what is on it. There can be several, or none.
+struct DockCfg {
+    int id = 0; Str name;           // the number stays the same for as long as the dock exists
+    bool hidden = false;            // put away for now: no window, no room kept for it
     int edge = ABE_BOTTOM, mode = MODE_AUTOHIDE;
     bool primary = true;            // follow the primary screen, else the one named in monitor
     Str monitor;
     int size = 48, zoom = 80, spread = 25, spacing = 4, sepWidth = 45, gap = 0;
-    bool zoomOn = true, locked = false, labels = true, indicators = false, hideFull = true, gpu = true, bounce = true, puff = true;
+    bool zoomOn = true, locked = false, labels = true, indicators = false, hideFull = true, bounce = true, puff = true;
     int showDelay = 150, hideDelay = 400;
-    int updates = 1;                // 0 off, 1 tell me first, 2 install automatically
     Str labelFont;                  // names above the icons; "" = Segoe UI
     int labelSize = 13, labelWeight = 600, labelStretch = 5; bool labelItalic = false, labelBox = true;
     int labelText = 0xFFFFFF, labelBack = 0x1C1A16;     // 0xRRGGBB
+    Glass glass;
+    std::vector<Item> items;
+};
+enum { DOCKS_MOST = 20 };
+
+struct Config {
+    std::vector<DockCfg> docks;     // in order: where several share a screen edge, the first is nearest to it
+    bool gpu = true;
+    int updates = 1;                // 0 off, 1 tell me first, 2 install automatically
     int accent = -1;                // 0xRRGGBB, or -1 for StormDock's own
     std::map<int, Str> winIcons;    // icons chosen one by one for Windows' own things, by number in imageres.dll; these beat iconStyle
     Str iconStyle;                  // an imported icon set used for folders, drives and the bin; "" = Windows
     Str backupDir;                  // a second folder for backups, if wanted
-    Glass glass;
-    std::vector<Item> items;
     std::vector<OwnTheme> themes;   // glass the person has saved under a name
     bool fences = false, fenceLock = false, fenceDouble = true, fencePeek = true; int fenceIcon = 48, fenceDrop = DROP_ASK;
-    bool fenceMatch = true, fenceOutline = true; Glass fenceGlass; int fenceHead = HEAD_BAR, fenceAlign = 1;     // match: use the dock's glass; align: 0 left, 1 centre, 2 right
+    bool fenceMatch = true, fenceOutline = true; Glass fenceGlass; int fenceHead = HEAD_BAR, fenceAlign = 1;     // match: use a dock's glass; align: 0 left, 1 centre, 2 right
+    int fenceDock = 0;              // which dock's glass; 0, or one that's gone, means the first
     TextLook fenceTitle{ L"", 13, 600 }, fenceNames;
     std::vector<Fence> fence; std::vector<LooseIcon> loose; std::vector<FenceLayout> layouts;
     bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinRows = true, skinInside = true; Str skinStart; bool skinSaid = false; Str skin = L"xp-blue"; std::vector<Str> skinSkip, skinJust;      // window skins: which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on
@@ -121,9 +132,10 @@ Str toText(const Config&);
 bool fromText(const Str&, Config&);                 // false when the text is cut short or not ours
 bool readTextFile(const Str&, Str&, DWORD most = 16u << 20);
 bool writeSafe(const Str& path, const Str& text);
-bool loadConfig(Str& note);                         // false = nothing saved yet; note = something to tell the user
+struct LoadNote { Str title, text; int page = -1; };       // something to tell the user, and the settings page a click on it opens
+bool loadConfig(LoadNote&);                         // false = nothing saved yet
 bool saveConfig(Str& err);
-struct Backup { Str path, when; int items; };
+struct Backup { Str path, when; int items, docks; };
 std::vector<Backup> listBackups(size_t most);
 bool undoAvailable();
 bool undoLast();
@@ -133,6 +145,24 @@ bool backupCurrent();                               // makes sure the newest bac
 bool backupBeside(const Str& name, const Str& text);        // keeps a file of another kind in the backup folders too
 bool sameGlass(const Glass&, const Glass&);         // apart from the theme's number
 UINT newId();
+
+// docks.cpp: finding, adding, copying, hiding and removing docks. Pointers and references are only good until the settings change
+DockCfg* dockBy(int id);                            // 0 when it's gone
+DockCfg* dockOf(UINT item);                         // the dock an icon is on
+Item* itemBy(UINT id);
+std::vector<Item*> allItems(Config&); std::vector<const Item*> allItems(const Config&);        // on every dock, hidden ones too
+Str dockName(const DockCfg&);
+int dockAdd(int like);                              // a new, empty one that looks like another one; 0 when there are too many. The caller notes it for Undo
+int dockCopy(int id);
+void dockSetHidden(int id, bool hidden);
+bool dockRemove(HWND owner, int id);                // asks first when it has icons
+bool dockRename(HWND owner, int id);
+bool dockShares(int id);                            // another dock is on the same edge of the same screen
+void dockMove(int id, int by);                      // changes places with the next one on that edge: -1 nearer to the edge, 1 further in
+void dockFillIn(Config&);                           // gives every dock a number and a name of its own
+int dockFreeEdge(const Config&, const DockCfg& on, bool& found);      // an edge of its screen that no dock is on
+const Glass& fenceDockGlass();                      // the glass fences match
+bool dockTooMany(HWND owner);
 
 // backups.cpp
 Str backupFolder();                                 // where they go now
@@ -196,13 +226,14 @@ void dockDestroy();
 void dockLayout();                                  // position, size or items changed
 void dockReloadIcons();
 void dockRedraw();
-void dockClosing(int at, bool separator);          // an icon is being taken out here: let the others slide together
+void dockClosing(int dock, int at, bool separator);          // an icon is being taken out here: let the others slide together
 bool dockFrame();                                   // one animation step; false when there is nothing left to animate
 void dockWait();                                    // until the screen can take another frame
-void dockReveal(bool stay);
-void dockItemMenu(int index, POINT);
+void dockReveal(bool stay, int dock = 0);          // 0: every dock
+void dockItemMenu(int dock, int index, POINT);
+void dockTidy();                                    // main loop only: lets go of docks that have been closed
 void dockDisplayChanged();
-void dockHoldOpen(bool);
+void dockHoldOpen(bool, int dock = 0);              // 0: every dock
 void binChanged();
 void changed();                                     // save, back up and redraw after any change
 void launch(const Item&, bool admin);
@@ -211,11 +242,11 @@ bool reachable(const Str& path);                    // background threads only: 
 void blurPix(Pix&, int radius);
 std::vector<Str> dropped(IDataObject*);             // the files or web address being dropped
 bool transparencyOn();
-ComPtr<IDWriteTextLayout> labelMake(const Str&, float scale, float& w, float& h);      // a name as the dock shows it, and its size with the background
-void labelDraw(ID2D1RenderTarget*, IDWriteTextLayout*, D2D1_RECT_F, float scale);
+ComPtr<IDWriteTextLayout> labelMake(const DockCfg&, const Str&, float scale, float& w, float& h);      // a name as the dock shows it, and its size with the background
+void labelDraw(const DockCfg&, ID2D1RenderTarget*, IDWriteTextLayout*, D2D1_RECT_F, float scale);
 
 // ui.cpp
-void openSettings(int page);
+void openSettings(int page, int dock = 0);
 void openEditor(UINT itemId);
 void openPicker(HWND owner, const Str& current, std::function<void(const Str&)> done);
 bool uiMessage(MSG*);
@@ -260,7 +291,8 @@ struct SetupScreen { Str id; int w = 0, h = 0; bool primary = false; };         
 struct SetupFile { Str made, version; std::vector<SavedSetup> v; std::vector<SetupPicture> pics; std::vector<SetupIconSet> sets; std::vector<SetupScreen> screens; };
 struct SetupThing { Str name, path; int kind; int state = 0; Str look; };      // something a setup points to. kind: 0 opens, 1 icon picture, 2 icon set, 3 fence's folder, 4 desktop icon, 5 theme. state: 1 found, 2 not found, 3 its PC is offline, 4 on another PC and not looked for. look: the path alone, when path says more
 Str setupNow();
-void setupTake(Config& to, const Config& from, int parts);
+void setupTake(Config& to, const Config& from, int parts);       // uses those parts
+Config setupKeep(const Config& from, int parts);                 // only those parts, for a file
 int setupPartsNow();
 std::vector<SavedSetup> setupList(Str& note);
 Str setupNameWrong(const Str&);
@@ -285,14 +317,14 @@ void importStardockFences(HWND owner);
 void darkMenus();
 void taskbarIcon(HWND); void taskbarApart(HWND, bool on);                                      // gives a window the logo that shows up on the taskbar, white or black
 void trayNote(const Str& title, const Str& text, int page = -1);      // page: the settings page a click on it opens
-void dockMenu(POINT);
+void dockMenu(POINT, int dock = 0);                 // 0: from the tray icon
 bool startsWithWindows();
 void setStartWithWindows(bool);
 void runImport(HWND owner, Str file);
 int ask(HWND owner, const Str& title, const Str& text, std::vector<Str> buttons, bool warn = false);   // index, -1 = closed
 void setupsMenu(HMENU); bool setupsCommand(int c);          // in ui.cpp
 std::vector<Str> pickFiles(HWND owner, const Str& title, bool folder, bool many, const wchar_t* filter = nullptr);
-void addItems(std::vector<Item>, int at);
+void addItems(std::vector<Item>, int dock, int at);
 Item itemFromPath(const Str&);
 
 // update.cpp

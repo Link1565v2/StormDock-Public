@@ -8,7 +8,7 @@
 #include <wincrypt.h>
 #include <set>
 
-static const wchar_t* const EXT = L".stormdock"; static const char* const FIRST = "StormDock Setups\r\n"; static const int FORMAT = 1;
+static const wchar_t* const EXT = L".stormdock"; static const char* const FIRST = "StormDock Setups\r\n"; static const int FORMAT = 2;       // 2: a file for other PCs with more than one dock, or none. Everything else is still written as 1, which older versions can read
 static const DWORD MOST = 64u << 20; static const size_t PICMOST = 512u << 10;
 static std::vector<SavedSetup> have; struct SetupUndo { Str file, text; bool was; }; static std::vector<SetupUndo> undone;
 
@@ -46,24 +46,41 @@ static int themeFor(Config& to, const OwnTheme& t) {       // the same one if it
     int top = OWN_THEME - 1; for (auto& k : to.themes) { if (same(k.name, t.name) && sameGlass(k.g, t.g)) return k.id; top = std::max(top, k.id); } OwnTheme n = t; n.id = n.g.preset = top + 1;
     auto used = [&](const Str& s) { for (auto& k : to.themes) if (same(k.name, s)) return true; return false; }; for (int i = 2; used(n.name); i++) n.name = t.name + L" (" + num(i) + L")"; to.themes.push_back(n); return n.id;
 }
-void setupTake(Config& to, const Config& c, int parts) {
+static void dockTake(DockCfg& to, const DockCfg& d, int parts) {
+    if (parts & SP_ICONS) { to.items = d.items; for (auto& i : to.items) { i.id = newId(); i.pic.reset(); i.checking = i.running = false; } }
+    if (parts & SP_LOOK) { to.glass = d.glass; to.labelFont = d.labelFont; to.labelSize = d.labelSize; to.labelWeight = d.labelWeight; to.labelStretch = d.labelStretch; to.labelItalic = d.labelItalic; to.labelBox = d.labelBox; to.labelText = d.labelText; to.labelBack = d.labelBack; }
+    if (parts & SP_DOCK) { to.name = d.name; to.hidden = d.hidden; to.edge = d.edge; to.mode = d.mode; to.primary = d.primary; to.monitor = d.monitor; to.size = d.size; to.zoom = d.zoom; to.spread = d.spread; to.spacing = d.spacing; to.sepWidth = d.sepWidth; to.gap = d.gap; to.zoomOn = d.zoomOn; to.locked = d.locked; to.labels = d.labels; to.indicators = d.indicators; to.hideFull = d.hideFull; to.bounce = d.bounce; to.puff = d.puff; to.showDelay = d.showDelay; to.hideDelay = d.hideDelay; }
+}
+// Icons together with position bring the setup's docks and no others. Any less changes the docks there are: each goes with the one of its
+// number, or else the next one that has none. Docks left over get a new one when there are icons to put on it.
+static void take(Config& to, const Config& c, int parts, bool keep) {
     std::map<int, int> now; auto theme = [&](int& id) { if (id < OWN_THEME) return; auto k = now.find(id); if (k != now.end()) { id = k->second; return; } for (auto& t : c.themes) if (t.id == id) { int n = themeFor(to, t); now[id] = n; id = n; return; } id = 2; };
-    if (parts & SP_ICONS) { to.items = c.items; for (auto& i : to.items) { i.id = newId(); i.pic.reset(); } }
-    if (parts & SP_LOOK) { to.glass = c.glass; theme(to.glass.preset); to.accent = c.accent; to.iconStyle = c.iconStyle; to.winIcons = c.winIcons; to.labelFont = c.labelFont; to.labelSize = c.labelSize; to.labelWeight = c.labelWeight; to.labelStretch = c.labelStretch; to.labelItalic = c.labelItalic; to.labelBox = c.labelBox; to.labelText = c.labelText; to.labelBack = c.labelBack; if (c.skinSaid || c.skins || c.skin != Config().skin) { to.skin = c.skin; to.skins = c.skins; to.skinOthers = c.skinOthers; to.skinBar = c.skinBar; to.skinBarTall = c.skinBarTall; to.skinRows = c.skinRows; to.skinInside = c.skinInside; to.skinStart = c.skinStart; to.skinSaid = true; } }       // never which programs: that belongs to this PC, and the ones a skin crashed are in it
-    if (parts & SP_DOCK) { to.edge = c.edge; to.mode = c.mode; to.primary = c.primary; to.monitor = c.monitor; to.size = c.size; to.zoom = c.zoom; to.spread = c.spread; to.spacing = c.spacing; to.sepWidth = c.sepWidth; to.gap = c.gap; to.zoomOn = c.zoomOn; to.locked = c.locked; to.labels = c.labels; to.indicators = c.indicators; to.hideFull = c.hideFull; to.bounce = c.bounce; to.puff = c.puff; to.showDelay = c.showDelay; to.hideDelay = c.hideDelay; }
+    if (parts & (SP_ICONS | SP_LOOK | SP_DOCK)) {
+        std::vector<DockCfg> was = to.docks; std::vector<int> goes(c.docks.size(), -1); std::vector<bool> used(was.size()); for (size_t i = 0; i < c.docks.size(); i++) for (size_t j = 0; j < was.size(); j++) if (goes[i] < 0 && !used[j] && was[j].id == c.docks[i].id) { goes[i] = (int)j; used[j] = true; } for (size_t i = 0; i < c.docks.size(); i++) for (size_t j = 0; j < was.size(); j++) if (goes[i] < 0 && !used[j]) { goes[i] = (int)j; used[j] = true; }
+        bool whole = keep || (parts & SP_ICONS && parts & SP_DOCK); if (whole) to.docks.clear();
+        for (size_t i = 0; i < c.docks.size(); i++) {
+            const DockCfg& d = c.docks[i]; if (!whole && goes[i] >= 0) { dockTake(to.docks[goes[i]], d, parts); if (parts & SP_LOOK) theme(to.docks[goes[i]].glass.preset); continue; } if (!whole && !(parts & SP_ICONS) || to.docks.size() >= DOCKS_MOST) continue;
+            DockCfg n; if (keep) { n.id = d.id; n.name = d.name; } else if (goes[i] >= 0) n = was[goes[i]]; else { if (!was.empty()) n = was[0]; n.id = 0; n.name.clear(); n.hidden = false; n.items.clear(); for (auto& k : was) if (!_wcsicmp(k.name.c_str(), d.name.c_str())) n.id = -1; if (!n.id) n.name = d.name; n.id = 0; }
+            dockTake(n, d, parts); if (parts & SP_LOOK) theme(n.glass.preset); if (!keep && !(parts & SP_DOCK)) { bool f; n.edge = dockFreeEdge(to, n, f); } to.docks.push_back(n);
+        }
+        if (!keep) dockFillIn(to);
+    }
+    if (parts & SP_LOOK) { to.accent = c.accent; to.iconStyle = c.iconStyle; to.winIcons = c.winIcons; if (c.skinSaid || c.skins || c.skin != Config().skin) { to.skin = c.skin; to.skins = c.skins; to.skinOthers = c.skinOthers; to.skinBar = c.skinBar; to.skinBarTall = c.skinBarTall; to.skinRows = c.skinRows; to.skinInside = c.skinInside; to.skinStart = c.skinStart; to.skinSaid = true; } }       // never which programs: that belongs to this PC, and the ones a skin crashed are in it
     if (parts & SP_FENCES) {
-        to.fences = c.fences; to.fenceLock = c.fenceLock; to.fenceDouble = c.fenceDouble; to.fencePeek = c.fencePeek; to.fenceIcon = c.fenceIcon; to.fenceDrop = c.fenceDrop; to.fenceMatch = c.fenceMatch; to.fenceOutline = c.fenceOutline; to.fenceHead = c.fenceHead; to.fenceAlign = c.fenceAlign; to.fenceTitle = c.fenceTitle; to.fenceNames = c.fenceNames;
+        to.fences = c.fences; to.fenceLock = c.fenceLock; to.fenceDouble = c.fenceDouble; to.fencePeek = c.fencePeek; to.fenceIcon = c.fenceIcon; to.fenceDrop = c.fenceDrop; to.fenceMatch = c.fenceMatch; to.fenceDock = c.fenceDock; to.fenceOutline = c.fenceOutline; to.fenceHead = c.fenceHead; to.fenceAlign = c.fenceAlign; to.fenceTitle = c.fenceTitle; to.fenceNames = c.fenceNames;
         to.fenceGlass = c.fenceGlass; theme(to.fenceGlass.preset); to.fence = c.fence; to.loose = c.loose; for (auto& f : to.fence) { theme(f.theme); if (f.theme == 2) f.theme = -1; }
     }
     if (parts & SP_THEMES) for (auto& t : c.themes) themeFor(to, t);
 }
+void setupTake(Config& to, const Config& c, int parts) { take(to, c, parts, false); }
+Config setupKeep(const Config& c, int parts) { Config o; take(o, c, parts, true); return o; }
 
 static Str setupText(const SavedSetup& s) {
-    Config only; setupTake(only, s.c, s.parts); Str o = L"\r\n[Setup]\r\nName=" + line(s.name, 80) + L"\r\nSaved=" + line(s.when, 40) + L"\r\nParts=" + num(s.parts) + (s.imported ? L"\r\nImported=1\r\n" : L"\r\n"), t = toText(only);
+    Config only = setupKeep(s.c, s.parts); Str o = L"\r\n[Setup]\r\nName=" + line(s.name, 80) + L"\r\nSaved=" + line(s.when, 40) + L"\r\nParts=" + num(s.parts) + (s.imported ? L"\r\nImported=1\r\n" : L"\r\n"), t = toText(only);
     for (size_t p = 0; p < t.size(); ) { size_t e = t.find(L'\n', p); e = e == Str::npos ? t.size() : e + 1; o += L"|"; o.append(t, p, e - p); p = e; } return o;
 }
 static Str finish(const Str& body, int setups) { Str o = body; std::string b = narrow(o); return o + L"\r\n[Check]\r\nSetups=" + num(setups) + L"\r\nSum=" + hashOf(b.data(), b.size()) + L"\r\n"; }
-static Str heading() { return L"StormDock Setups\r\nFormat=" + num(FORMAT) + L"\r\nMade=" + stamp(false) + L"\r\nStormDock=" VERSION_TEXT L"\r\n"; }
+static Str heading(int format = 1) { return L"StormDock Setups\r\nFormat=" + num(format) + L"\r\nMade=" + stamp(false) + L"\r\nStormDock=" VERSION_TEXT L"\r\n"; }
 
 static bool pictureOk(const std::string& b, const wchar_t*& ext) {        // really a picture, and of a size an icon might be; its kind comes from what is in it
     if (b.empty() || b.size() > PICMOST) return false; ComPtr<IStream> s; s.Attach(SHCreateMemStream((const BYTE*)b.data(), (UINT)b.size())); ComPtr<IWICBitmapDecoder> d; GUID g; UINT n = 0; if (!s || FAILED(wic->CreateDecoderFromStream(s.Get(), 0, WICDecodeMetadataCacheOnDemand, &d)) || FAILED(d->GetContainerFormat(&g)) || FAILED(d->GetFrameCount(&n)) || !n || n > 64) return false;
@@ -95,8 +112,8 @@ static int parse(const std::string& b, SetupFile& out, Str& why) {        // 0 f
     if (f.v.empty() || atoi(b.c_str() + sn + 7) != (int)f.v.size()) return 2;
     for (size_t i = 0; i < f.v.size(); i++) {
         auto& s = f.v[i]; if (s.name.empty()) s.name = L"Unnamed Setup"; if (!s.parts) return 2; size_t heads = 0; for (size_t p = 0; (p = body[i].find(L"\n[", p)) != Str::npos; p++) heads++; if (heads > 5000 || !fromText(body[i], s.c)) return 2;
-        size_t icons = 0; bool longer = false; auto len = [&](const Str& x, size_t m) { if (x.size() > m) longer = true; }; for (auto& k : s.c.items) { len(k.title, 1000); len(k.target, 4000); len(k.args, 8000); len(k.dir, 4000); len(k.icon, 4000); len(k.iconFull, 4000); } for (auto& k : s.c.fence) { len(k.title, 1000); len(k.folder, 4000); len(k.match, 4000); len(k.screen, 1000); icons += k.items.size(); for (auto& x : k.items) len(x, 4000); } len(s.c.monitor, 1000); len(s.c.iconStyle, 1000); len(s.c.skinStart, 4000); for (auto& k : s.c.winIcons) len(k.second, 4000); if (longer || icons > 50000 || s.c.winIcons.size() > 1000) return 2;
-        Config only; setupTake(only, s.c, s.parts); s.c = only;       // nothing beyond what it says it holds, so no backup folder, update choice or saved layouts
+        size_t icons = 0; bool longer = false; auto len = [&](const Str& x, size_t m) { if (x.size() > m) longer = true; }; if (s.c.docks.size() > DOCKS_MOST) return 2; for (auto* k : allItems(s.c)) { len(k->title, 1000); len(k->target, 4000); len(k->args, 8000); len(k->dir, 4000); len(k->icon, 4000); len(k->iconFull, 4000); } for (auto& k : s.c.fence) { len(k.title, 1000); len(k.folder, 4000); len(k.match, 4000); len(k.screen, 1000); icons += k.items.size(); for (auto& x : k.items) len(x, 4000); } for (auto& d : s.c.docks) len(d.monitor, 1000); len(s.c.iconStyle, 1000); len(s.c.skinStart, 4000); for (auto& k : s.c.winIcons) len(k.second, 4000); if (longer || icons > 50000 || s.c.winIcons.size() > 1000) return 2;
+        Config only = setupKeep(s.c, s.parts); s.c = only;       // nothing beyond what it says it holds, so no backup folder, update choice or saved layouts
         Str set = fileName(s.c.iconStyle, L""); if (set != s.c.iconStyle) s.c.iconStyle.clear(); for (auto& l : s.c.loose) { l.x = std::min(20000, std::max(-20000, l.x)); l.y = std::min(20000, std::max(-20000, l.y)); }
     }
     for (auto& p : f.pics) if (!pictureOk(p.bytes, p.ext)) return 2; for (auto& s : f.sets) for (auto& x : s.files) if (x.second >= (int)f.pics.size() || wcscmp(f.pics[x.second].ext, L".ico")) return 2;
@@ -156,7 +173,7 @@ static bool fromWindows(const Str& spec) { Str s = expand(spec); if (s.find_firs
 static Str iconPath(const Str& spec, int& idx) { Str s = expand(spec); idx = 0; if (isPicture(s)) return s; size_t c = s.rfind(L','), b = s.find_last_of(L"\\/"); if (c == Str::npos || b != Str::npos && c < b) return s; idx = _wtoi(s.c_str() + c + 1); return s.substr(0, c); }
 static Str winIconName(int im) { for (int i = 0; i < windowsIconCount; i++) if (windowsIcons[i].im == im) return windowsIcons[i].name; return L"Windows Icon " + num(im); }
 std::vector<SetupThing> setupThings(const SavedSetup& s) {
-    std::vector<SetupThing> v; for (auto& i : s.c.items) { Str n = i.type == IT_BIN ? L"Recycle Bin" : i.title.empty() ? i.target : i.title; if (i.type == IT_SHORTCUT) v.push_back({ n, i.target + (i.args.empty() ? L"" : L"  " + i.args) + (i.admin ? L"  (Runs As Administrator)" : L""), 0, 0, i.target }); for (auto* k : { &i.icon, &i.iconFull }) if (!k->empty() && k->find(L"<Picture ") != 0 && !fromWindows(*k)) { int x; v.push_back({ n, iconPath(*k, x), 1 }); } }
+    std::vector<SetupThing> v; for (auto* at : allItems(s.c)) { const Item& i = *at; Str n = i.type == IT_BIN ? L"Recycle Bin" : i.title.empty() ? i.target : i.title; if (i.type == IT_SHORTCUT) v.push_back({ n, i.target + (i.args.empty() ? L"" : L"  " + i.args) + (i.admin ? L"  (Runs As Administrator)" : L""), 0, 0, i.target }); for (auto* k : { &i.icon, &i.iconFull }) if (!k->empty() && k->find(L"<Picture ") != 0 && !fromWindows(*k)) { int x; v.push_back({ n, iconPath(*k, x), 1 }); } }
     if (!s.c.skinStart.empty() && s.c.skinStart.find(L"<Picture ") != 0) v.push_back({ L"Start Button", s.c.skinStart, 1 });
     for (auto& w : s.c.winIcons) if (w.second.find(L"<Picture ") != 0 && !fromWindows(w.second)) { int x; v.push_back({ winIconName(w.first), iconPath(w.second, x), 1 }); }
     if (!s.c.iconStyle.empty()) v.push_back({ s.c.iconStyle, iconSetDir(s.c.iconStyle), 2 }); for (auto& f : s.c.fence) { if (!f.folder.empty()) v.push_back({ f.title, f.folder, 3 }); for (auto& p : f.items) if (p.find(L"::") != 0) v.push_back({ PathFindFileName(p.c_str()), p, 4 }); } return v;
@@ -185,7 +202,7 @@ static const std::vector<SetupRoot>& roots() {
 static bool edgeEnd(const Str& s, size_t i) { return i >= s.size() || wcschr(L"\\\"/;,", s[i]); }
 static void pack(Str& s) { for (size_t i = 0; i < s.size(); i++) { if (i && (iswalnum(s[i - 1]) || s[i - 1] == L'\\')) continue; for (auto& r : roots()) if (!_wcsnicmp(s.c_str() + i, r.path.c_str(), r.path.size()) && edgeEnd(s, i + r.path.size())) { s.replace(i, r.path.size(), r.name); i += wcslen(r.name) - 1; break; } } }
 static void unpack(Str& s) { for (size_t i = 0; (i = s.find(L'<', i)) != Str::npos; i++) for (auto& r : roots()) { size_t n = wcslen(r.name); if (!s.compare(i, n, r.name) && edgeEnd(s, i + n)) { s.replace(i, n, r.path); i += r.path.size() - 1; break; } } }
-static void everyPath(Config& c, void (*f)(Str&)) { for (auto& i : c.items) for (auto* s : { &i.target, &i.args, &i.dir, &i.icon, &i.iconFull }) f(*s); for (auto& k : c.fence) { f(k.folder); for (auto& p : k.items) f(p); } for (auto& l : c.loose) f(l.path); for (auto& w : c.winIcons) f(w.second); f(c.skinStart); }
+static void everyPath(Config& c, void (*f)(Str&)) { for (auto* i : allItems(c)) for (auto* s : { &i->target, &i->args, &i->dir, &i->icon, &i->iconFull }) f(*s); for (auto& k : c.fence) { f(k.folder); for (auto& p : k.items) f(p); } for (auto& l : c.loose) f(l.path); for (auto& w : c.winIcons) f(w.second); f(c.skinStart); }
 
 // ---- pictures for the journey ----
 bool encodePng(const Pix& p, std::string& o, size_t most) {
@@ -210,10 +227,10 @@ bool setupExport(const Str& to, std::vector<SavedSetup> v, bool icons, Str& repo
     static const int IM[] = { 2, 3, 25, 30, 32, 33, 35, 36, 54, 55, 108, 109, 112, 113, 123, 143, 152, 183, 184, 189 }, SH[] = { 1, 4, 8, 9, 10, 12, 14, 16, 18, 32, 33, 35, 86, 235, 236, 237, 238 };         // the ones icons.cpp asks a set for
     for (auto& s : v) {
         s.imported = false; if (icons) {
-            for (auto& i : s.c.items) { take(i.icon); take(i.iconFull); } for (auto& w : s.c.winIcons) take(w.second); take(s.c.skinStart); const Str& st = s.c.iconStyle; if (!st.empty() && !sets.count(st) && PathIsDirectory(iconSetDir(st).c_str())) { auto& o = sets[st]; for (int im = 1; im >= 0; im--) for (int id : im ? std::vector<int>(IM, IM + _countof(IM)) : std::vector<int>(SH, SH + _countof(SH))) { Str b = iconSetDir(st) + (im ? L"\\imageres" : L"\\shell32"); std::string x; const wchar_t* e = L""; if ((readBytes(b + L"_" + num(id) + L".ico", x, (DWORD)PICMOST) || icoFrom(iconLibOf(iconSetDir(st), im != 0), -id, x)) && pictureOk(x, e) && !wcscmp(e, L".ico")) o.push_back({ num(im) + L"," + num(id), add(x) }); } if (o.empty()) sets.erase(st); }
+            for (auto* i : allItems(s.c)) { take(i->icon); take(i->iconFull); } for (auto& w : s.c.winIcons) take(w.second); take(s.c.skinStart); const Str& st = s.c.iconStyle; if (!st.empty() && !sets.count(st) && PathIsDirectory(iconSetDir(st).c_str())) { auto& o = sets[st]; for (int im = 1; im >= 0; im--) for (int id : im ? std::vector<int>(IM, IM + _countof(IM)) : std::vector<int>(SH, SH + _countof(SH))) { Str b = iconSetDir(st) + (im ? L"\\imageres" : L"\\shell32"); std::string x; const wchar_t* e = L""; if ((readBytes(b + L"_" + num(id) + L".ico", x, (DWORD)PICMOST) || icoFrom(iconLibOf(iconSetDir(st), im != 0), -id, x)) && pictureOk(x, e) && !wcscmp(e, L".ico")) o.push_back({ num(im) + L"," + num(id), add(x) }); } if (o.empty()) sets.erase(st); }
         } everyPath(s.c, pack);
     }
-    Str t = heading(); for (auto& k : screens()) { float z = scaleHere(k.h); t += L"\r\n[Screen]\r\nId=" + line(k.id) + L"\r\nWidth=" + num((int)((k.rc.right - k.rc.left) / z)) + L"\r\nHeight=" + num((int)((k.rc.bottom - k.rc.top) / z)) + L"\r\nPrimary=" + num(k.primary) + L"\r\n"; } for (auto& s : v) t += setupText(s);
+    int format = 1; for (auto& s : v) if (s.parts & SP_ALL && s.c.docks.size() != 1) format = FORMAT; Str t = heading(format); for (auto& k : screens()) { float z = scaleHere(k.h); t += L"\r\n[Screen]\r\nId=" + line(k.id) + L"\r\nWidth=" + num((int)((k.rc.right - k.rc.left) / z)) + L"\r\nHeight=" + num((int)((k.rc.bottom - k.rc.top) / z)) + L"\r\nPrimary=" + num(k.primary) + L"\r\n"; } for (auto& s : v) t += setupText(s);
     for (auto& s : sets) { t += L"\r\n[IconSet]\r\nName=" + line(s.first) + L"\r\n"; for (auto& f : s.second) t += L"File=" + f.first + L"," + num(f.second) + L"\r\n"; } size_t all = t.size(); for (auto& p : pics) all += p.size() * 4 / 3 + 40; if (all > MOST - (1u << 20)) { report = L"With its icons the file would be over 64 MB. Export fewer setups at once, or leave the icons out."; return false; }
     for (auto& p : pics) { DWORD n = 0; CryptBinaryToString((const BYTE*)p.data(), (DWORD)p.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, 0, &n); Str b(n, 0); CryptBinaryToString((const BYTE*)p.data(), (DWORD)p.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, &b[0], &n); b.resize(n); t += L"\r\n[Picture]\r\nData=" + b + L"\r\n"; }
     t = finish(t, (int)v.size()); std::string b = narrow(t); SetupFile chk; Str why; if (parse(b, chk, why)) { report = L"StormDock couldn't read back what it was about to write, so no file was made. One of these setups holds something unusual, such as a very long path."; return false; }       // never hand over a file the other PC would refuse
@@ -224,7 +241,7 @@ bool setupExport(const Str& to, std::vector<SavedSetup> v, bool icons, Str& repo
 bool setupOpen(const Str& from, SetupFile& f, Str& why) {
     std::string b; bool big = false; if (!readBytes(from, b, MOST, &big)) { why = big ? L"This file is too big to be a StormDock setups file." : L"The file couldn't be opened."; return false; } if (parse(b, f, why)) return false;
     auto pic = [&](const Str& s) { if (s.find(L"<Picture") != 0) return true; int n = -1; wchar_t z = 0; return swscanf_s(s.c_str(), L"<Picture %d%c", &n, &z, 1) == 2 && z == L'>' && n >= 0 && n < (int)f.pics.size() && s == L"<Picture " + num(n) + L">"; };
-    for (auto& s : f.v) { for (auto& i : s.c.items) if (!pic(i.icon) || !pic(i.iconFull)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } if (!pic(s.c.skinStart)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } for (auto& w : s.c.winIcons) if (!pic(w.second)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } everyPath(s.c, unpack); int id = 0; for (auto& k : s.c.fence) k.id = ++id; s.imported = true; s.file.clear(); } return true;
+    for (auto& s : f.v) { for (auto* i : allItems(s.c)) if (!pic(i->icon) || !pic(i->iconFull)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } if (!pic(s.c.skinStart)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } for (auto& w : s.c.winIcons) if (!pic(w.second)) { why = L"The file is damaged or incomplete, so nothing in it was used. Export it again, or try another copy."; return false; } everyPath(s.c, unpack); int id = 0; for (auto& k : s.c.fence) k.id = ++id; s.imported = true; s.file.clear(); } return true;
 }
 
 // A picture into the person's own icon folder. The same picture isn't kept twice.
@@ -246,8 +263,8 @@ bool setupImport(const SetupFile& f, const std::vector<bool>& take, std::vector<
     for (size_t n = 0; n < f.v.size(); n++) if (n < take.size() && take[n]) {
         SavedSetup s = f.v[n]; if (s.parts & SP_THEMES) { themes.insert(themes.end(), s.c.themes.begin(), s.c.themes.end()); if (!(s.parts & SP_ALL)) continue; }
         auto keepPic = [&](Str& k, const Str& name) { if (k.find(L"<Picture ") != 0) return; int p = _wtoi(k.c_str() + 9); auto h = pics.find(p); if (h == pics.end()) { Str path; if (!keepPicture(f.pics[p], folder, fileName(name, L"Icon"), path)) { err = L"Some icons couldn't be written to " + folder + L"."; path.clear(); } h = pics.emplace(p, path).first; } k = h->second; };
-        for (auto& i : s.c.items) for (auto* k : { &i.icon, &i.iconFull }) keepPic(*k, i.type == IT_BIN ? Str(L"Recycle Bin") : i.title); keepPic(s.c.skinStart, L"Start Button"); for (auto w = s.c.winIcons.begin(); w != s.c.winIcons.end();) { keepPic(w->second, winIconName(w->first)); w = w->second.empty() ? s.c.winIcons.erase(w) : std::next(w); }
-        if (!s.c.iconStyle.empty()) s.c.iconStyle = setFor(s.c.iconStyle); if (s.parts & SP_DOCK && !s.c.primary) { if (screen(s.c.monitor, 0, 0) == first) { s.c.primary = true; s.c.monitor.clear(); } }
+        for (auto* i : allItems(s.c)) for (auto* k : { &i->icon, &i->iconFull }) keepPic(*k, i->type == IT_BIN ? Str(L"Recycle Bin") : i->title); keepPic(s.c.skinStart, L"Start Button"); for (auto w = s.c.winIcons.begin(); w != s.c.winIcons.end();) { keepPic(w->second, winIconName(w->first)); w = w->second.empty() ? s.c.winIcons.erase(w) : std::next(w); }
+        if (!s.c.iconStyle.empty()) s.c.iconStyle = setFor(s.c.iconStyle); if (s.parts & SP_DOCK) for (auto& d : s.c.docks) if (!d.primary && screen(d.monitor, 0, 0) == first) { d.primary = true; d.monitor.clear(); }
         Str a, b; for (auto& r : roots()) if (!wcscmp(r.name, L"<Desktop>")) a = r.path; else if (!wcscmp(r.name, L"<PublicDesktop>")) b = r.path;
         if (!netHost(a).empty() || !netHost(b).empty()) a.clear(); auto desk = [&](Str& p) { for (int i = 0; i < 2; i++) { const Str& x = i ? b : a, & y = i ? a : b; if (x.empty() || y.empty() || p.size() <= x.size() || _wcsnicmp(p.c_str(), x.c_str(), x.size()) || p[x.size()] != L'\\' || PathFileExists(p.c_str())) continue; Str q = y + p.substr(x.size()); if (PathFileExists(q.c_str())) p = q; return; } };         // the same shortcut may be on everyone's desktop here, or only on this person's
         for (auto& k : s.c.fence) { screen(k.screen, &k.x, &k.y); for (auto& p : k.items) desk(p); } for (auto& l : s.c.loose) { screen(l.screen, &l.x, &l.y); desk(l.path); }

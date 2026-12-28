@@ -150,7 +150,7 @@ Str iconKeepOne(const Str& f, const Str& set) {
 
 // ---- finding the ones that are here twice ----
 static Str iconFile(const Str& spec) { Str s = expand(spec); if (isPicture(s)) return s; size_t c = s.rfind(L','), b = s.find_last_of(L"\\/"); return c == Str::npos || b != Str::npos && c < b ? s : s.substr(0, c); }
-static void usedBy(const Config& c, IconUse& u) { for (auto& i : c.items) for (auto* s : { &i.icon, &i.iconFull }) if (!s->empty()) u.files.insert(lower(iconFile(*s))); for (auto& w : c.winIcons) u.files.insert(lower(iconFile(w.second))); if (!c.skinStart.empty()) u.files.insert(lower(iconFile(c.skinStart))); if (!c.iconStyle.empty()) u.sets.insert(lower(c.iconStyle)); }
+static void usedBy(const Config& c, IconUse& u) { for (auto* i : allItems(c)) for (auto* s : { &i->icon, &i->iconFull }) if (!s->empty()) u.files.insert(lower(iconFile(*s))); for (auto& w : c.winIcons) u.files.insert(lower(iconFile(w.second))); if (!c.skinStart.empty()) u.files.insert(lower(iconFile(c.skinStart))); if (!c.iconStyle.empty()) u.sets.insert(lower(c.iconStyle)); }
 IconUse iconUse(const Config& c, const std::vector<SavedSetup>& v) { IconUse u; usedBy(c, u); for (auto& s : v) usedBy(s.c, u); return u; }
 bool ownFolderIcon(const Str& dir, Str& spec);          // icons.cpp
 
@@ -197,7 +197,7 @@ static bool follow(Str& spec, const IconMoves* now) {
 }
 bool iconsFollow(Config& c, const IconMoves* now) {
     std::unique_lock<std::mutex> l(movesLock, std::defer_lock); if (!now) { l.lock(); movesLoad(); if (moved.files.empty() && moved.sets.empty()) return false; }
-    bool any = false; for (auto& i : c.items) { any |= follow(i.icon, now); any |= follow(i.iconFull, now); } for (auto& w : c.winIcons) any |= follow(w.second, now); any |= follow(c.skinStart, now);
+    bool any = false; for (auto* i : allItems(c)) { any |= follow(i->icon, now); any |= follow(i->iconFull, now); } for (auto& w : c.winIcons) any |= follow(w.second, now); any |= follow(c.skinStart, now);
     auto& s = now ? now->sets : moved.sets; for (int n = 0; n < 20 && !c.iconStyle.empty(); n++) { auto i = s.find(lower(c.iconStyle)); if (i == s.end() || !now && iconSetIsStyle(c.iconStyle)) break; c.iconStyle = i->second; any = true; if (now) break; } return any;
 }
 int iconDiscard(const IconMoves& m, IconWork& w) {

@@ -87,7 +87,7 @@ static void paint(Box& b);
 // Explorer's desktop is asked for its picture, which leaves out fences and other windows. Kept at a quarter size, and taken again only when
 // something changed or the desktop comes to the front, so a moving wallpaper is a still behind the glass.
 struct Wall { Pix pic; POINT at{}; int radius = 0; }; static std::shared_ptr<Wall> wall; static bool wallBusy, wallAgain; static ULONGLONG wallAt; static int wallFor = 0;
-static Glass lookOf(const Fence& f) { Glass g = f.theme >= 0 && f.theme != 2 ? glassPreset(f.theme) : cfg.fenceMatch ? cfg.glass : cfg.fenceGlass; if (f.colour >= 0) { g.tint = RGB(f.colour >> 16 & 255, f.colour >> 8 & 255, f.colour & 255); g.matchWindows = false; } if (f.opacity >= 0) g.intensity = f.opacity; g.tray = false; return g; }
+static Glass lookOf(const Fence& f) { Glass g = f.theme >= 0 && f.theme != 2 ? glassPreset(f.theme) : cfg.fenceMatch ? fenceDockGlass() : cfg.fenceGlass; if (f.colour >= 0) { g.tint = RGB(f.colour >> 16 & 255, f.colour >> 8 & 255, f.colour & 255); g.matchWindows = false; } if (f.opacity >= 0) g.intensity = f.opacity; g.tray = false; return g; }
 static int blurWanted() { int m = 0; for (auto& f : cfg.fence) { Glass g = lookOf(f); if (g.intensity < 100) m = std::max(m, g.blur); } return m; }
 bool desktopPicture(Pix& o, POINT& at) {
     HWND p = FindWindow(L"Progman", 0); RECT r; if (!p || IsHungAppWindow(p) || !GetWindowRect(p, &r) || r.right <= r.left) return false; o = {}; at = { r.left, r.top };

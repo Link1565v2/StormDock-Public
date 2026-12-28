@@ -27,40 +27,38 @@ bool importObjectDock(const Str& file, Config& out, Str& report) {
     if (!readIni(file, ini)) { report = L"The file couldn't be read."; return false; }
     int docks = _wtoi(ini[L"settings"][L"numberofdocks"].c_str());
     if (docks < 1) { report = L"This isn't an ObjectDock setup file. Look for CurrentTheme.ini."; return false; }
-    Config c = out; c.items.clear(); int skipped = 0, seps = 0, count = 0; bool first = true;
-    for (int d = 1; d <= docks; d++) {
-        Str D = std::to_wstring(d); auto& s = ini[L"settings" + D]; int n = _wtoi(s[L"group1count"].c_str());
-        if (first) {
-            auto v = [&](const wchar_t* k, int def) { auto i = s.find(k); return i == s.end() || i->second.empty() ? def : _wtoi(i->second.c_str()); };
-            c.size = std::min(128, std::max(16, v(L"sizenormal", c.size))); c.zoom = std::min(256, std::max(c.size, v(L"sizezoom", c.zoom)));
-            c.edge = std::min(3, std::max(0, v(L"dockposition", c.edge)));                     // same numbers as Windows: left, top, right, bottom
-            c.mode = v(L"autohide", 0) ? MODE_AUTOHIDE : v(L"reserveedge", 0) ? MODE_VISIBLE : MODE_ONTOP;
-            c.showDelay = std::min(3000, std::max(0, v(L"autohideshowdelay", c.showDelay))); c.spacing = 0; c.zoomOn = true;
-            Str st = file.substr(0, file.rfind(L'\\')) + L"\\Settings.ini"; Ini gs; if (readIni(st, gs)) c.locked = gs[L"settings"][L"dragginglocked"] == L"1";
-            Str bg = lower(ini[L"appearance1"][L"background"]); if (bg.find(L"aero glass") != Str::npos) c.glass = glassPreset(0);
-            first = false;
-        }
+    Config c = out; DockCfg like; if (!c.docks.empty()) like = c.docks[0]; like.items.clear(); like.hidden = false; c.docks.clear(); int skipped = 0, seps = 0, count = 0;
+    Ini gs; bool haveGs = readIni(file.substr(0, file.rfind(L'\\')) + L"\\Settings.ini", gs);
+    for (int d = 1; d <= docks && c.docks.size() < DOCKS_MOST; d++) {
+        Str D = std::to_wstring(d); auto& s = ini[L"settings" + D]; int n = _wtoi(s[L"group1count"].c_str()); DockCfg k = like; if (d > 1) { k.id = 0; k.name.clear(); }
+        auto v = [&](const wchar_t* w, int def) { auto i = s.find(w); return i == s.end() || i->second.empty() ? def : _wtoi(i->second.c_str()); };
+        k.size = std::min(128, std::max(16, v(L"sizenormal", k.size))); k.zoom = std::min(256, std::max(k.size, v(L"sizezoom", k.zoom)));
+        k.edge = std::min(3, std::max(0, v(L"dockposition", k.edge)));                     // same numbers as Windows: left, top, right, bottom
+        k.mode = v(L"autohide", 0) ? MODE_AUTOHIDE : v(L"reserveedge", 0) ? MODE_VISIBLE : MODE_ONTOP;
+        k.showDelay = std::min(3000, std::max(0, v(L"autohideshowdelay", k.showDelay))); k.spacing = 0; k.zoomOn = true; if (haveGs) k.locked = gs[L"settings"][L"dragginglocked"] == L"1";
+        Str bg = lower(ini[L"appearance" + D][L"background"]); if (bg.find(L"aero glass") != Str::npos) k.glass = glassPreset(0);
         for (int g = 1; g <= 50; g++) {                                                         // tabbed docks hold several groups
             int m = g == 1 ? n : _wtoi(s[L"group" + std::to_wstring(g) + L"count"].c_str()); if (!m) { if (g > 1) break; continue; }
-            for (int k = 1; k <= m; k++) {
-                Str key = L"item(" + D + (docks > 1 || g > 1 ? L"" : L"") + L"-" + std::to_wstring(k) + L")"; if (g > 1) key = L"item(" + D + L"-" + std::to_wstring(g) + L"-" + std::to_wstring(k) + L")";
+            for (int q = 1; q <= m; q++) {
+                Str key = L"item(" + D + (docks > 1 || g > 1 ? L"" : L"") + L"-" + std::to_wstring(q) + L")"; if (g > 1) key = L"item(" + D + L"-" + std::to_wstring(g) + L"-" + std::to_wstring(q) + L")";
                 auto f = ini.find(key); if (f == ini.end()) { skipped++; continue; } auto& o = f->second;
                 Item i; i.id = newId(); Str type = lower(o[L"type"]);
-                if (type == L"separator") { i.type = IT_SEPARATOR; seps++; c.items.push_back(i); continue; }
+                if (type == L"separator") { i.type = IT_SEPARATOR; seps++; k.items.push_back(i); continue; }
                 if (type == L"recyclebin") {
-                    i.type = IT_BIN; i.title = L"Recycle Bin"; auto pic = [&](const wchar_t* k) { Str p = o[k]; return p.find(L"::") == 0 ? Str() : p; };
-                    i.icon = pic(L"imageempty"); i.iconFull = pic(L"imagefull"); c.items.push_back(i); count++; continue;
+                    i.type = IT_BIN; i.title = L"Recycle Bin"; auto pic = [&](const wchar_t* w) { Str p = o[w]; return p.find(L"::") == 0 ? Str() : p; };
+                    i.icon = pic(L"imageempty"); i.iconFull = pic(L"imagefull"); k.items.push_back(i); count++; continue;
                 }
                 if (type != L"shortcut" || o[L"target"].empty()) { skipped++; continue; }
                 i.title = o[L"title"]; i.target = o[L"target"]; i.args = o[L"args"]; i.dir = o[L"startin"];
                 if (i.args.find(L"::{") == 0) { i.target = L"shell:" + i.args; i.args.clear(); }  // This PC and friends
                 Str img = o[L"image"]; if (o[L"iconmanuallyset"] == L"1" && !img.empty() && lower(img) != lower(i.target)) i.icon = img;
-                c.items.push_back(i); count++;
+                k.items.push_back(i); count++;
             }
         }
+        if (d == 1 || !k.items.empty()) c.docks.push_back(k);
     }
-    out = c;
-    report = std::to_wstring(count) + L" icons and " + std::to_wstring(seps) + L" separators were imported.";
+    dockFillIn(c); out = c;
+    report = std::to_wstring(count) + L" icons and " + std::to_wstring(seps) + L" separators" + (c.docks.size() > 1 ? L" on " + std::to_wstring(c.docks.size()) + L" docks" : L"") + L" were imported.";
     if (skipped) report += L"\n" + std::to_wstring(skipped) + L" items were left out because StormDock has nothing like them.";
     return true;
 }
@@ -76,7 +74,7 @@ std::vector<Str> iconSets() {
 
 bool iconSetIsStyle(const Str& name) { Str d = iconSetDir(name) + L"\\"; for (auto f : { L"imageres_3.ico", L"shell32_4.ico" }) if (PathFileExists((d + f).c_str())) return true; d.pop_back(); return !iconLibOf(d, true).empty() || !iconLibOf(d, false).empty(); }
 int iconSetsInUse(const std::vector<Str>& names) {
-    int n = 0; for (auto& i : cfg.items) { bool in = false; for (auto& s : names) { Str d = iconSetDir(s) + L"\\"; for (auto& p : { i.icon, i.iconFull }) { Str q = expand(p); if (q.size() > d.size() && !_wcsnicmp(q.c_str(), d.c_str(), d.size())) in = true; } } n += in; }
+    int n = 0; for (auto* i : allItems(cfg)) { bool in = false; for (auto& s : names) { Str d = iconSetDir(s) + L"\\"; for (auto& p : { i->icon, i->iconFull }) { Str q = expand(p); if (q.size() > d.size() && !_wcsnicmp(q.c_str(), d.c_str(), d.size())) in = true; } } n += in; }
     for (auto& w : cfg.winIcons) for (auto& s : names) { Str d = iconSetDir(s) + L"\\", q = expand(w.second); if (q.size() > d.size() && !_wcsnicmp(q.c_str(), d.c_str(), d.size())) { n++; break; } } return n;
 }
 std::vector<Str> removeIconSets(const std::vector<Str>& names) {

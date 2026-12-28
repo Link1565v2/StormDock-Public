@@ -1,6 +1,6 @@
 # StormDock
 
-A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty, optional fences to tidy the desktop, and optional skins for other programs' windows. Install it, or run it as a single file.
+A light dock for Windows 10 and 11: icons on any screen edge, one dock or several, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty, optional fences to tidy the desktop, and optional skins for other programs' windows. Install it, or run it as a single file.
 
 - **[Download The Installer](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDockSetup.exe)** (StormDockSetup.exe): you choose the folder, where backups go, the shortcuts and whether it starts with Windows.
 - **[Download StormDock.exe](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDock.exe)** alone: put it in a folder of its own and run it. Nothing is installed.
@@ -16,14 +16,24 @@ Neither has a Windows code-signing certificate, so Windows may warn that it does
 
 ## Using it
 
-- **Add:** drag files, folders, apps or web links onto the dock, or right-click it. **Move:** drag along the dock. **Remove:** drag away from it, and it goes in a puff of smoke (Settings › Dock can turn that off). Or right-click it and choose Remove This Shortcut. Lock The Dock stops adding and dragging; Undo Last Change brings a removed icon back.
+- **Add:** drag files, folders, apps or web links onto the dock, or right-click it. **Move:** drag along the dock. **Remove:** drag away from it, and it goes in a puff of smoke (Settings › Docks can turn that off). Or right-click it and choose Remove This Shortcut. Lock The Dock stops adding and dragging; Undo Last Change brings a removed icon back.
 - **Settings:** right-click the dock or the tray icon. Ctrl+Shift+click an icon runs it as administrator.
 - **Network locations:** nothing on another PC is touched until that PC has answered a quick check, so an offline one never holds up the dock. Its icon fades and says (Offline); clicking it offers Try Again or Open Anyway.
-- **Appearance:** an accent colour for the windows, running indicators and drop marker. Icons bounce when clicked; Settings › Dock turns that off. The names above icons can be any size, font and colour, with or without a background.
+- **Appearance:** an accent colour for the windows, running indicators and drop marker. Icons bounce when clicked; Settings › Docks turns that off. The names above icons can be any size, font and colour, with or without a background.
 - **Icons:** Settings › Icons › Import Icons takes .ico files, pictures, .dll files and whole folders, and keeps its own copies; your files are only read. A folder with folders inside becomes one set for each, listed together under the folder's name, with the icons that weren't in a subfolder under **Main Folder** at the top. Or put everything in one big set. Large folders show progress and can be stopped part-way.
 - **Doubles:** Skip Doubles, on unless you turn it off, leaves out any file that is exactly the same as one you already have, whatever it's called, and lists what it skipped. Different pictures with the same name are all kept. Settings › Icons › Your Icon Sets › Find Doubles clears ones already there: dock icons and saved setups that use one move to the copy that stays, and the rest go to the Recycle Bin.
 - **Windows' own icons:** a set holding `imageres` or `shell32` icons can stand in for Windows' folder, drive and bin icons. It can be the .dll from any Windows from 95 to 11 (also renamed, or the `.dll.mun` file newer versions keep the icons in), or files named like `imageres_3.ico`. Icons in 16-bit files such as Windows 95's `moricons.dll` can be read too.
-- **Moving from ObjectDock:** Import From ObjectDock finds its setup by itself. ObjectDock's files are only read.
+- **Moving from ObjectDock:** Import From ObjectDock finds its setup by itself. Each of its docks becomes a dock here. ObjectDock's files are only read.
+
+## More than one dock, or none
+
+- **Add one:** right-click a dock or the tray icon and choose Add A Dock, or use Settings › Docks. It takes a free screen edge and the look of the dock you had, with no icons yet. There can be up to 20.
+- **Each dock has its own** icons, edge, screen, size, zoom, glass, icon text, hiding, lock and switches. In Settings, the drop-down at the top says which dock you're changing. Accent colour, icon sets, Hardware Acceleration and Start With Windows are for all of them.
+- **Rename, Duplicate, Hide and Remove** are under More… in Settings, and under Docks in the right-click menu. Removing a dock that has icons asks first and makes a backup; Undo Last Change or Restore A Backup brings it back.
+- **Move icons between docks** by dragging, or right-click one and choose Move To. A locked dock doesn't take them.
+- **Two on one edge** sit in rows. Always Visible docks are nearest the edge, then ones that always show, then ones that hide, which slide out together. Nearer To The Edge and Further From The Edge change the order of docks of the same kind.
+- **No docks:** hide or remove them all and StormDock keeps running by the clock, with fences, window skins and updates working. Right-click its icon there to add or show a dock.
+- **Going back to an older StormDock** shows your first dock only. The others are in your backups, and StormDock tells you so when you return to this version.
 
 ## Desktop fences
 

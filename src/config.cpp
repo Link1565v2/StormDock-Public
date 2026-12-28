@@ -29,32 +29,42 @@ static void glassText(Str& o, const Glass& g) {
 bool sameGlass(const Glass& a, const Glass& b) { Glass x = a, y = b; x.preset = y.preset = 0; Str s, t; glassText(s, x); glassText(t, y); return s == t; }
 static Str fenceLook(const Config& c) {
     Str o; auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; }; n(L"On", c.fences); n(L"Locked", c.fenceLock); n(L"DoubleClickHides", c.fenceDouble); n(L"OpenWhenPointedAt", c.fencePeek); n(L"IconSize", c.fenceIcon); n(L"DroppedFiles", c.fenceDrop);
-    n(L"MatchDock", c.fenceMatch); n(L"Heading", c.fenceHead); n(L"HeadingAlign", c.fenceAlign); n(L"TextOutline", c.fenceOutline);
+    n(L"MatchDock", c.fenceMatch); if (c.fenceDock) n(L"WhichDock", c.fenceDock); n(L"Heading", c.fenceHead); n(L"HeadingAlign", c.fenceAlign); n(L"TextOutline", c.fenceOutline);
     auto t = [&](const Str& p, const TextLook& l) { if (!l.font.empty()) o += p + L"Font=" + clean(l.font) + L"\r\n"; n((p + L"Size").c_str(), l.size); n((p + L"Weight").c_str(), l.weight); n((p + L"Stretch").c_str(), l.stretch); n((p + L"Italic").c_str(), l.italic); n((p + L"Colour").c_str(), l.colour); }; t(L"Title", c.fenceTitle); t(L"Name", c.fenceNames);
     o += L"\r\n[FenceGlass]\r\n"; glassText(o, c.fenceGlass); return o;
+}
+
+// One dock. The first is written as versions with a single dock wrote theirs, so an older StormDock still opens the file and shows it; the
+// others are in sections of their own, which those versions pass over.
+static void dockText(Str& o, const DockCfg& d) {
+    auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; };
+    auto s = [&](const wchar_t* k, const Str& v) { if (!v.empty()) o += Str(k) + L"=" + clean(v) + L"\r\n"; };
+    n(L"DockId", d.id); s(L"DockName", d.name); n(L"DockHidden", d.hidden); n(L"Edge", d.edge); n(L"Mode", d.mode); n(L"FollowPrimary", d.primary); s(L"Monitor", d.monitor);
+    n(L"Size", d.size); n(L"Zoom", d.zoom); n(L"ZoomOn", d.zoomOn); n(L"Bounce", d.bounce); n(L"SmokePuff", d.puff); n(L"Spread", d.spread); n(L"Spacing", d.spacing);
+    n(L"SeparatorWidth", d.sepWidth); n(L"Gap", d.gap); n(L"Locked", d.locked); n(L"Labels", d.labels);
+    n(L"Indicators", d.indicators); n(L"HideForFullScreen", d.hideFull); n(L"ShowDelay", d.showDelay); n(L"HideDelay", d.hideDelay);
+    s(L"LabelFont", d.labelFont); n(L"LabelSize", d.labelSize); n(L"LabelWeight", d.labelWeight); n(L"LabelStretch", d.labelStretch); n(L"LabelItalic", d.labelItalic);
+    n(L"LabelBackground", d.labelBox); n(L"LabelText", d.labelText); n(L"LabelBackColour", d.labelBack);
+}
+static void itemsText(Str& o, const DockCfg& d, const wchar_t* head) {
+    auto s = [&](const wchar_t* k, const Str& v) { if (!v.empty()) o += Str(k) + L"=" + clean(v) + L"\r\n"; };
+    for (auto& i : d.items) {
+        o += Str(L"\r\n") + head + L"\r\nType=" + num(i.type) + L"\r\n";
+        if (i.type == IT_SEPARATOR) continue;
+        s(L"Title", i.title); s(L"Target", i.target); s(L"Args", i.args); s(L"StartIn", i.dir);
+        s(L"Icon", i.icon); s(L"IconFull", i.iconFull); if (i.admin) o += L"Admin=1\r\n";
+    }
 }
 
 Str toText(const Config& c) {
     Str o = L"; StormDock settings. A dated copy is kept in the backup folder after every change.\r\n[Dock]\r\n";
     auto n = [&](const wchar_t* k, int v) { o += Str(k) + L"=" + num(v) + L"\r\n"; };
     auto s = [&](const wchar_t* k, const Str& v) { if (!v.empty()) o += Str(k) + L"=" + clean(v) + L"\r\n"; };
-    n(L"Edge", c.edge); n(L"Mode", c.mode); n(L"FollowPrimary", c.primary); s(L"Monitor", c.monitor);
-    n(L"Size", c.size); n(L"Zoom", c.zoom); n(L"ZoomOn", c.zoomOn); n(L"Bounce", c.bounce); n(L"SmokePuff", c.puff); n(L"Spread", c.spread); n(L"Spacing", c.spacing);
-    n(L"SeparatorWidth", c.sepWidth); n(L"Gap", c.gap); n(L"Locked", c.locked); n(L"Labels", c.labels);
-    n(L"Indicators", c.indicators); n(L"HideForFullScreen", c.hideFull); n(L"HardwareAcceleration", c.gpu); n(L"ShowDelay", c.showDelay); n(L"HideDelay", c.hideDelay); n(L"Updates", c.updates);
-    s(L"LabelFont", c.labelFont); n(L"LabelSize", c.labelSize); n(L"LabelWeight", c.labelWeight); n(L"LabelStretch", c.labelStretch); n(L"LabelItalic", c.labelItalic);
-    n(L"LabelBackground", c.labelBox); n(L"LabelText", c.labelText); n(L"LabelBackColour", c.labelBack);
+    if (!c.docks.empty()) dockText(o, c.docks[0]); n(L"HardwareAcceleration", c.gpu); n(L"Updates", c.updates);
     if (c.accent >= 0) n(L"Accent", c.accent); s(L"IconStyle", c.iconStyle); s(L"BackupFolder", c.backupDir);
     if (!c.winIcons.empty()) { o += L"\r\n[WindowsIcons]\r\n"; for (auto& w : c.winIcons) s(num(w.first).c_str(), w.second); }
-    o += L"\r\n[Glass]\r\n";
-    glassText(o, c.glass);
-    for (auto& i : c.items) {
-        o += L"\r\n[Item]\r\n";
-        n(L"Type", i.type);
-        if (i.type == IT_SEPARATOR) continue;
-        s(L"Title", i.title); s(L"Target", i.target); s(L"Args", i.args); s(L"StartIn", i.dir);
-        s(L"Icon", i.icon); s(L"IconFull", i.iconFull); if (i.admin) n(L"Admin", 1);
-    }
+    if (!c.docks.empty()) { o += L"\r\n[Glass]\r\n"; glassText(o, c.docks[0].glass); itemsText(o, c.docks[0], L"[Item]"); }
+    for (size_t i = 1; i < c.docks.size(); i++) { o += L"\r\n[NextDock]\r\n"; dockText(o, c.docks[i]); o += L"\r\n[NextGlass]\r\n"; glassText(o, c.docks[i].glass); itemsText(o, c.docks[i], L"[NextItem]"); }
     for (auto& t : c.themes) { o += L"\r\n[Theme]\r\n"; s(L"Name", t.name); n(L"Id", t.id); glassText(o, t.g); }
     Str look = fenceLook(c); if (!c.fence.empty() || !c.layouts.empty() || look != fenceLook(Config())) {      // nothing here until fences are first used
         o += L"\r\n[Fences]\r\n" + look;
@@ -63,7 +73,7 @@ Str toText(const Config& c) {
     Config none; if (c.skins || c.skin != none.skin || c.skinOthers != 2 || !c.skinBar || c.skinBarTall || !c.skinRows || !c.skinInside || !c.skinStart.empty() || c.skinOnly || !c.skinSkip.empty() || !c.skinJust.empty()) {      // nothing here until window skins are first used
         o += L"\r\n[WindowSkins]\r\n"; n(L"On", c.skins); s(L"Skin", c.skin); n(L"SelfDrawn", c.skinOthers); n(L"Taskbar", c.skinBar); if (c.skinBarTall) n(L"TaskbarAsTall", 1); if (!c.skinRows) n(L"Toolbars", 0); if (!c.skinInside) n(L"InsideExplorer", 0); if (!c.skinStart.empty()) s(L"StartButton", c.skinStart); n(L"OnlyChosen", c.skinOnly); for (auto& k : c.skinSkip) s(L"Skip", k); for (auto& k : c.skinJust) s(L"Use", k);
     }
-    return o + L"\r\n[End]\r\nItems=" + num((int)c.items.size()) + L"\r\nFences=" + num((int)c.fence.size()) + L"\r\nLayouts=" + num((int)c.layouts.size()) + L"\r\nThemes=" + num((int)c.themes.size()) + L"\r\n";
+    return o + L"\r\n[End]\r\nItems=" + num(c.docks.empty() ? 0 : (int)c.docks[0].items.size()) + L"\r\nDocks=" + num((int)c.docks.size()) + L"\r\nAllItems=" + num((int)allItems(c).size()) + L"\r\nFences=" + num((int)c.fence.size()) + L"\r\nLayouts=" + num((int)c.layouts.size()) + L"\r\nThemes=" + num((int)c.themes.size()) + L"\r\n";
 }
 
 // Number 1 was a look StormDock no longer has. Glass keeps its values beside the number, so it goes on as glass changed by hand; a single
@@ -72,44 +82,44 @@ static void themeNumbers(Config& c) {
     int top = OWN_THEME - 1; for (auto& t : c.themes) top = std::max(top, t.id < 1000000 ? t.id : 0); for (size_t i = 0; i < c.themes.size(); i++) { auto& t = c.themes[i]; bool bad = t.id < OWN_THEME || t.id >= 1000000; for (size_t j = 0; j < i; j++) if (c.themes[j].id == t.id) bad = true; if (bad) t.id = ++top; if (t.name.empty()) t.name = L"Unnamed Theme"; t.g.preset = t.id; }
     auto known = [&](int n) { for (auto& t : c.themes) if (t.id == n) return true; return n == 0 || n > 2 && n <= GLASS_LAST; }; int old = 0;
     auto fix = [&](std::vector<Fence>& v) { for (auto& f : v) { if (f.theme == 1) { if (!old) { OwnTheme t; t.id = old = ++top; t.name = L"Plain Grey Glass"; t.g.preset = old; t.g.tint = RGB(255, 255, 255); t.g.intensity = 39; t.g.blur = t.g.shine = t.g.radius = 0; t.g.classic = true; c.themes.push_back(t); } f.theme = old; } else if (!known(f.theme)) f.theme = -1; } };
-    fix(c.fence); for (auto& l : c.layouts) fix(l.fences); for (auto* g : { &c.glass, &c.fenceGlass }) if (!known(g->preset)) g->preset = 2;
+    fix(c.fence); for (auto& l : c.layouts) fix(l.fences); if (!known(c.fenceGlass.preset)) c.fenceGlass.preset = 2; for (auto& d : c.docks) if (!known(d.glass.preset)) d.glass.preset = 2;
 }
 
 bool fromText(const Str& t, Config& out) {
-    Config c; Str sec; int end = -1, endF = -1, endL = -1, endT = -1; size_t p = 0;
+    Config c; c.docks.emplace_back(); Str sec; int endD = -1, endA = -1, end = -1, endF = -1, endL = -1, endT = -1; size_t p = 0;
     while (p < t.size()) {
         size_t e = t.find(L'\n', p); if (e == Str::npos) e = t.size();
         Str l = t.substr(p, e - p); p = e + 1;
         while (!l.empty() && (l.back() == L'\r')) l.pop_back();
         if (l.empty() || l[0] == L';') continue;
-        if (l[0] == L'[') { sec = l; if (sec == L"[Item]") { c.items.emplace_back(); c.items.back().id = newId(); } else if (sec == L"[Theme]") c.themes.emplace_back(); else if (sec == L"[FenceLayout]") c.layouts.emplace_back(); else if (sec == L"[Fence]") (c.layouts.empty() ? c.fence : c.layouts.back().fences).emplace_back(); else if (sec == L"[LooseIcon]") (c.layouts.empty() ? c.loose : c.layouts.back().loose).emplace_back(); continue; }
+        if (l[0] == L'[') { sec = l; if (sec == L"[NextDock]") c.docks.emplace_back(); else if (sec == L"[Item]" || sec == L"[NextItem]") { auto& v = (sec == L"[Item]" ? c.docks[0] : c.docks.back()).items; v.emplace_back(); v.back().id = newId(); } else if (sec == L"[Theme]") c.themes.emplace_back(); else if (sec == L"[FenceLayout]") c.layouts.emplace_back(); else if (sec == L"[Fence]") (c.layouts.empty() ? c.fence : c.layouts.back().fences).emplace_back(); else if (sec == L"[LooseIcon]") (c.layouts.empty() ? c.loose : c.layouts.back().loose).emplace_back(); continue; }
         size_t q = l.find(L'='); if (q == Str::npos) continue;
         Str k = l.substr(0, q), v = l.substr(q + 1); int n = _wtoi(v.c_str());
         auto lim = [&](int a, int b) { return std::min(b, std::max(a, n)); };
-        if (sec == L"[Dock]") {
-            if (k == L"Edge") c.edge = lim(0, 3); else if (k == L"Mode") c.mode = lim(0, 3); else if (k == L"FollowPrimary") c.primary = n != 0;
-            else if (k == L"Monitor") c.monitor = v; else if (k == L"Size") c.size = lim(16, 128); else if (k == L"Zoom") c.zoom = lim(16, 256);
-            else if (k == L"ZoomOn") c.zoomOn = n != 0; else if (k == L"Bounce") c.bounce = n != 0; else if (k == L"SmokePuff") c.puff = n != 0; else if (k == L"Spread") c.spread = lim(10, 60); else if (k == L"Spacing") c.spacing = lim(0, 40);
-            else if (k == L"SeparatorWidth") c.sepWidth = lim(10, 150); else if (k == L"Gap") c.gap = lim(0, 60); else if (k == L"Locked") c.locked = n != 0;
-            else if (k == L"Labels") c.labels = n != 0; else if (k == L"Indicators") c.indicators = n != 0; else if (k == L"HideForFullScreen") c.hideFull = n != 0;
-            else if (k == L"HardwareAcceleration") c.gpu = n != 0; else if (k == L"ShowDelay") c.showDelay = lim(0, 3000); else if (k == L"HideDelay") c.hideDelay = lim(0, 5000); else if (k == L"Updates") c.updates = lim(0, 2);
-            else if (k == L"LabelFont") c.labelFont = v.substr(0, 100); else if (k == L"LabelSize") c.labelSize = lim(8, 48); else if (k == L"LabelWeight") c.labelWeight = lim(100, 950); else if (k == L"LabelStretch") c.labelStretch = lim(1, 9);
-            else if (k == L"LabelItalic") c.labelItalic = n != 0; else if (k == L"LabelBackground") c.labelBox = n != 0; else if (k == L"LabelText") c.labelText = n & 0xFFFFFF; else if (k == L"LabelBackColour") c.labelBack = n & 0xFFFFFF;
-            else if (k == L"Accent") c.accent = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"IconStyle") c.iconStyle = v; else if (k == L"BackupFolder") c.backupDir = v;
-        } else if (sec == L"[Glass]" || sec == L"[FenceGlass]" || sec == L"[Theme]") {
-            Glass& g = sec == L"[Glass]" ? c.glass : sec == L"[FenceGlass]" ? c.fenceGlass : c.themes.back().g;
+        if (sec == L"[Dock]" || sec == L"[NextDock]") {
+            DockCfg& d = sec == L"[Dock]" ? c.docks[0] : c.docks.back(); if (k == L"DockId") d.id = n; else if (k == L"DockName") d.name = v.substr(0, 80); else if (k == L"DockHidden") d.hidden = n != 0; else if (k == L"Edge") d.edge = lim(0, 3); else if (k == L"Mode") d.mode = lim(0, 3); else if (k == L"FollowPrimary") d.primary = n != 0;
+            else if (k == L"Monitor") d.monitor = v; else if (k == L"Size") d.size = lim(16, 128); else if (k == L"Zoom") d.zoom = lim(16, 256);
+            else if (k == L"ZoomOn") d.zoomOn = n != 0; else if (k == L"Bounce") d.bounce = n != 0; else if (k == L"SmokePuff") d.puff = n != 0; else if (k == L"Spread") d.spread = lim(10, 60); else if (k == L"Spacing") d.spacing = lim(0, 40);
+            else if (k == L"SeparatorWidth") d.sepWidth = lim(10, 150); else if (k == L"Gap") d.gap = lim(0, 60); else if (k == L"Locked") d.locked = n != 0;
+            else if (k == L"Labels") d.labels = n != 0; else if (k == L"Indicators") d.indicators = n != 0; else if (k == L"HideForFullScreen") d.hideFull = n != 0;
+            else if (sec == L"[Dock]" && k == L"HardwareAcceleration") c.gpu = n != 0; else if (k == L"ShowDelay") d.showDelay = lim(0, 3000); else if (k == L"HideDelay") d.hideDelay = lim(0, 5000); else if (sec == L"[Dock]" && k == L"Updates") c.updates = lim(0, 2);
+            else if (k == L"LabelFont") d.labelFont = v.substr(0, 100); else if (k == L"LabelSize") d.labelSize = lim(8, 48); else if (k == L"LabelWeight") d.labelWeight = lim(100, 950); else if (k == L"LabelStretch") d.labelStretch = lim(1, 9);
+            else if (k == L"LabelItalic") d.labelItalic = n != 0; else if (k == L"LabelBackground") d.labelBox = n != 0; else if (k == L"LabelText") d.labelText = n & 0xFFFFFF; else if (k == L"LabelBackColour") d.labelBack = n & 0xFFFFFF;
+            else if (sec == L"[NextDock]") continue; else if (k == L"Accent") c.accent = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"IconStyle") c.iconStyle = v; else if (k == L"BackupFolder") c.backupDir = v;
+        } else if (sec == L"[Glass]" || sec == L"[NextGlass]" || sec == L"[FenceGlass]" || sec == L"[Theme]") {
+            Glass& g = sec == L"[Glass]" ? c.docks[0].glass : sec == L"[NextGlass]" ? c.docks.back().glass : sec == L"[FenceGlass]" ? c.fenceGlass : c.themes.back().g;
             if (sec == L"[Theme]" && k == L"Name") c.themes.back().name = v.substr(0, 100); else if (sec == L"[Theme]" && k == L"Id") c.themes.back().id = n; else if (k == L"Preset") g.preset = n; else if (k == L"Tint") g.tint = (COLORREF)n & 0xFFFFFF; else if (k == L"MatchWindows") g.matchWindows = n != 0;
             else if (k == L"Intensity") g.intensity = lim(0, 100); else if (k == L"Blur") g.blur = lim(0, 100); else if (k == L"Shine") g.shine = lim(0, 100);
             else if (k == L"Border") g.border = lim(0, 100); else if (k == L"Shadow") g.shadow = lim(0, 100); else if (k == L"Radius") g.radius = lim(0, 40);
             else if (k == L"Classic") g.classic = n != 0; else if (k == L"Surface") g.surface = lim(0, SURF_WOOD); else if (k == L"Outline") g.rim = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"Tray") g.tray = n != 0;
         } else if (sec == L"[WindowsIcons]") { int im = _wtoi(k.c_str()); if (im > 0 && im < 100000 && !v.empty() && v.find(L'|') == Str::npos) c.winIcons[im] = v.substr(0, 4000);
-        } else if (sec == L"[Item]") {
-            Item& i = c.items.back();
+        } else if (sec == L"[Item]" || sec == L"[NextItem]") {
+            Item& i = (sec == L"[Item]" ? c.docks[0] : c.docks.back()).items.back();
             if (k == L"Type") i.type = lim(0, 2); else if (k == L"Title") i.title = v; else if (k == L"Target") i.target = v; else if (k == L"Args") i.args = v;
             else if (k == L"StartIn") i.dir = v; else if (k == L"Icon") i.icon = v; else if (k == L"IconFull") i.iconFull = v; else if (k == L"Admin") i.admin = n != 0;
         } else if (sec == L"[Fences]") {
             if (k == L"On") c.fences = n != 0; else if (k == L"Locked") c.fenceLock = n != 0; else if (k == L"DoubleClickHides") c.fenceDouble = n != 0; else if (k == L"OpenWhenPointedAt") c.fencePeek = n != 0; else if (k == L"IconSize") c.fenceIcon = lim(24, 96); else if (k == L"DroppedFiles") c.fenceDrop = lim(0, 3);
-            else if (k == L"MatchDock") c.fenceMatch = n != 0; else if (k == L"Heading") c.fenceHead = lim(0, 2); else if (k == L"HeadingAlign") c.fenceAlign = lim(0, 2); else if (k == L"TextOutline") c.fenceOutline = n != 0;
+            else if (k == L"MatchDock") c.fenceMatch = n != 0; else if (k == L"WhichDock") c.fenceDock = n; else if (k == L"Heading") c.fenceHead = lim(0, 2); else if (k == L"HeadingAlign") c.fenceAlign = lim(0, 2); else if (k == L"TextOutline") c.fenceOutline = n != 0;
             else { bool ti = k.find(L"Title") == 0; if (!ti && k.find(L"Name") != 0) continue; TextLook& x = ti ? c.fenceTitle : c.fenceNames; Str q = k.substr(ti ? 5 : 4); if (q == L"Font") x.font = v.substr(0, 100); else if (q == L"Size") x.size = lim(8, 32); else if (q == L"Weight") x.weight = lim(100, 950); else if (q == L"Stretch") x.stretch = lim(1, 9); else if (q == L"Italic") x.italic = n != 0; else if (q == L"Colour") x.colour = n < 0 ? -1 : n & 0xFFFFFF; }
         } else if (sec == L"[FenceLayout]") { if (k == L"Name") c.layouts.back().name = v; else if (k == L"Saved") c.layouts.back().when = v; }
         else if (sec == L"[Fence]") {
@@ -119,9 +129,10 @@ bool fromText(const Str& t, Config& out) {
         } else if (sec == L"[LooseIcon]") { LooseIcon& l = (c.layouts.empty() ? c.loose : c.layouts.back().loose).back(); if (k == L"Path") l.path = v; else if (k == L"Screen") l.screen = v; else if (k == L"X") l.x = n; else if (k == L"Y") l.y = n; }
         else if (sec == L"[WindowSkins]") {
             c.skinSaid = true;             if (k == L"On") c.skins = n != 0; else if (k == L"Skin") c.skin = v.substr(0, 80); else if (k == L"SelfDrawn") c.skinOthers = std::min(2, std::max(0, (int)n)); else if (k == L"Taskbar") c.skinBar = n != 0; else if (k == L"TaskbarAsTall") c.skinBarTall = n != 0; else if (k == L"Toolbars") c.skinRows = n != 0; else if (k == L"InsideExplorer") c.skinInside = n != 0; else if (k == L"StartButton") c.skinStart = v; else if (k == L"ColourOthers") c.skinOthers = n ? 2 : 0; else if (k == L"OnlyChosen") c.skinOnly = n != 0; else if (k == L"Skip" || k == L"Use") { auto& x = k == L"Skip" ? c.skinSkip : c.skinJust; if (x.size() < 400 && v.size() < 64) { CharLowerBuff(&v[0], (DWORD)v.size()); x.push_back(v); } }
-        } else if (sec == L"[End]") { if (k == L"Items") end = n; else if (k == L"Fences") endF = n; else if (k == L"Layouts") endL = n; else if (k == L"Themes") endT = n; }
+        } else if (sec == L"[End]") { if (k == L"Items") end = n; else if (k == L"Docks") endD = n; else if (k == L"AllItems") endA = n; else if (k == L"Fences") endF = n; else if (k == L"Layouts") endL = n; else if (k == L"Themes") endT = n; }
     }
-    if (end != (int)c.items.size() || endF >= 0 && endF != (int)c.fence.size() || endL >= 0 && endL != (int)c.layouts.size() || endT >= 0 && endT != (int)c.themes.size()) return false;      // cut short or damaged; versions before fences don't have the last two
+    if (end != (int)c.docks[0].items.size() || endA >= 0 && endA != (int)allItems(c).size() || endD > 0 && endD != (int)c.docks.size() || endD == 0 && (c.docks.size() > 1 || end) || endF >= 0 && endF != (int)c.fence.size() || endL >= 0 && endL != (int)c.layouts.size() || endT >= 0 && endT != (int)c.themes.size()) return false;      // cut short or damaged; older versions don't have them all
+    if (!endD) c.docks.clear(); dockFillIn(c);          // no docks at all, by choice. A file that doesn't say is from when there was always one
     for (auto* v : { &c.fence }) for (size_t i = 0; i < v->size(); i++) for (size_t j = 0; j < i; j++) if ((*v)[i].id == (*v)[j].id || !(*v)[i].id) { int top = 0; for (auto& f : *v) top = std::max(top, f.id); (*v)[i].id = top + 1; break; }
     for (auto& f : c.fence) if (!f.id) { int top = 0; for (auto& g : c.fence) top = std::max(top, g.id); f.id = top + 1; }
     themeNumbers(c); iconsFollow(c); out = c; return true;
@@ -210,21 +221,30 @@ std::vector<Backup> listBackups(size_t most) {
         if (r.size() >= most) break;
         Str t; Config c; if (!readTextFile(p, t) || !fromText(t, c)) continue;
         Str n = PathFindFileName(p.c_str()), w = n.substr(10, 19); for (size_t i = 11; i < w.size(); i++) if (w[i] == L'-') w[i] = L':';
-        r.push_back({ p, w, (int)c.items.size() });
+        r.push_back({ p, w, (int)allItems(c).size(), (int)c.docks.size() });
     }
     return r;
 }
 
-bool loadConfig(Str& note) {
-    backupArrive(note); Str t; Str f = dataDir + L"\\settings.ini"; bool there = readTextFile(f, t);
-    if (there && fromText(t, cfg)) {      // edited by hand since the last backup? keep a copy of that too
-        lastText = t; auto b = kept(); Str old; if (b.empty() || !readTextFile(b[0], old) || old != t) keep(t, backupName()); return true;
+// A file from a version that only knew one dock. It's kept beside the settings, whatever happens to the backups later.
+static bool oneDock(const Str& t) { return t.find(L"\nDocks=", t.rfind(L"[End]") == Str::npos ? 0 : t.rfind(L"[End]")) == Str::npos; }
+static void wasOneDock(const Str& t, LoadNote& note) {
+    Str f = dataDir + L"\\settings.ini.one-dock"; if (!PathFileExists(f.c_str())) { writeSafe(f, t); return; }        // the first time: just the change to the new version
+    for (auto& p : kept()) {                            // an older StormDock has been used since, and it only writes the first dock: say where the others are
+        Str b; Config c; if (!readTextFile(p, b) || oneDock(b) || !fromText(b, c)) continue; if (c.docks.size() < 2) return; Str w = PathFindFileName(p.c_str()); w = w.substr(10, 16); for (size_t i = 11; i < w.size(); i++) if (w[i] == L'-') w[i] = L':';
+        note.title = L"Your Other Docks Are In The Backups"; note.text = L"An older StormDock was used, and it only keeps one dock. You had " + num((int)c.docks.size()) + L" docks on " + w + L". Click here to restore them."; note.page = 3; Str e; saveConfig(e); return;       // saved as this version does, so it's only said once
     }
-    auto b = listBackups(1);
-    if (b.empty()) { if (there) { CopyFile(f.c_str(), (f + L".damaged").c_str(), FALSE); note = L"The settings file was damaged and there was no backup. A copy of it was kept as settings.ini.damaged."; } return false; }
+}
+bool loadConfig(LoadNote& note) {
+    backupArrive(note.text); note.title = L"Your Backups Haven't Moved Yet"; note.page = 3; Str t; Str f = dataDir + L"\\settings.ini"; bool there = readTextFile(f, t);
+    if (there && fromText(t, cfg)) {      // edited by hand since the last backup? keep a copy of that too
+        lastText = t; auto b = kept(); Str old; if (b.empty() || !readTextFile(b[0], old) || old != t) keep(t, backupName()); if (oneDock(t)) wasOneDock(t, note); return true;
+    }
+    note.title = L"StormDock Restored Its Settings"; auto b = listBackups(1);
+    if (b.empty()) { if (there) { CopyFile(f.c_str(), (f + L".damaged").c_str(), FALSE); note.title = L"StormDock Couldn't Read Its Settings"; note.text = L"The settings file was damaged and there was no backup. A copy of it was kept as settings.ini.damaged."; } return false; }
     if (there) CopyFile(f.c_str(), (f + L".damaged").c_str(), FALSE);
     if (!readTextFile(b[0].path, t) || !fromText(t, cfg)) return false;
-    note = Str(there ? L"The settings file was damaged" : L"The settings file was missing") + L", so the backup from " + b[0].when + L" was put back.";
+    note.text = Str(there ? L"The settings file was damaged" : L"The settings file was missing") + L", so the backup from " + b[0].when + L" was put back.";
     Str err; saveConfig(err); return true;
 }
 

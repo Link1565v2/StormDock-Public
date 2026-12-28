@@ -28,9 +28,10 @@ static Str howMany(int n, const wchar_t* one, const wchar_t* many) { return std:
 static Str quoted(const Str& s) { return L"\u201C" + s + L"\u201D"; }
 static const int SETUP_PART[] = { SP_ICONS, SP_LOOK, SP_DOCK, SP_FENCES }; static const wchar_t* const SETUP_NAME[] = { L"Icons And Their Order", L"Look", L"Position And Behaviour", L"Fences" };
 static Str setupSays(const Config& c, int part) {
-    if (part == SP_ICONS) { int s = 0; for (auto& i : c.items) if (i.type == IT_SEPARATOR) s++; return howMany((int)c.items.size() - s, L"icon", L"icons") + L" and " + howMany(s, L"separator", L"separators"); }
-    if (part == SP_LOOK) { Str t = c.glass.preset < OWN_THEME ? glassName(c.glass.preset) : L"Your Own"; for (auto& k : c.themes) if (k.id == c.glass.preset) t = k.name; return L"Glass (" + t + L"), accent colour, icon text, " + (c.iconStyle.empty() ? Str(L"Windows' icons") : L"icon set " + c.iconStyle) + (c.winIcons.empty() ? Str() : L", " + std::to_wstring(c.winIcons.size()) + (c.winIcons.size() == 1 ? L" Windows icon chosen by hand" : L" Windows icons chosen by hand")); }
-    if (part == SP_DOCK) { const wchar_t* e[] = { L"Left", L"Top", L"Right", L"Bottom" }, * m[] = { L"Auto-Hide", L"Always On Top", L"Always Visible", L"On The Desktop" }; return Str(e[c.edge & 3]) + L", " + m[c.mode & 3] + L", " + std::to_wstring(c.size) + L" px icons, and the switches in Settings \u203A Dock"; }
+    size_t docks = c.docks.size(); if (!docks && part != SP_FENCES && part != SP_LOOK) return L"No docks"; Str on = docks > 1 ? L" on " + howMany((int)docks, L"dock", L"docks") : L"";
+    if (part == SP_ICONS) { int s = 0, all = 0; for (auto* i : allItems(c)) all++, s += i->type == IT_SEPARATOR; return howMany(all - s, L"icon", L"icons") + L" and " + howMany(s, L"separator", L"separators") + on; }
+    if (part == SP_LOOK) { Str t; if (docks) { int g = c.docks[0].glass.preset; t = g < OWN_THEME ? glassName(g) : L"Your Own"; for (auto& k : c.themes) if (k.id == g) t = k.name; for (auto& d : c.docks) if (d.glass.preset != g) { t = L"different for each dock"; break; } t = L"Glass (" + t + L"), icon text, "; } return t + (t.empty() ? L"Accent" : L"accent") + L" colour, " + (c.iconStyle.empty() ? Str(L"Windows' icons") : L"icon set " + c.iconStyle) + (c.winIcons.empty() ? Str() : L", " + std::to_wstring(c.winIcons.size()) + (c.winIcons.size() == 1 ? L" Windows icon chosen by hand" : L" Windows icons chosen by hand")); }
+    if (part == SP_DOCK) { const wchar_t* e[] = { L"Left", L"Top", L"Right", L"Bottom" }, * m[] = { L"Auto-Hide", L"Always On Top", L"Always Visible", L"On The Desktop" }; if (docks > 1) { Str t; for (auto& d : c.docks) t += (t.empty() ? L"" : L", ") + dockName(d) + L" (" + e[d.edge & 3] + (d.hidden ? L", Hidden)" : L")"); return t; } auto& d = c.docks[0]; return Str(e[d.edge & 3]) + L", " + m[d.mode & 3] + L", " + std::to_wstring(d.size) + L" px icons, and the switches in Settings \u203A Docks"; }
     int n = 0; for (auto& f : c.fence) n += (int)f.items.size(); return howMany((int)c.fence.size(), L"fence", L"fences") + L" with " + howMany(n, L"desktop icon", L"desktop icons") + (c.fences ? L", turned on" : L", turned off");
 }
 
@@ -96,7 +97,7 @@ struct SetupExportBox : Win {
 struct SetupImportBox : ThingWin {
     SetupFile f; TickList l; Str file; int go = 0; bool all = true; std::vector<Str> hosts; int admins = 0; Str err;
     void pick(int i) {
-        l.cur = i; auto& s = f.v[i]; auto v = setupThings(s); for (auto& k : s.c.themes) v.push_back({ k.name, L"Glass saved under a name", 5, 1 }); admins = 0; for (auto& k : s.c.items) if (k.admin) admins++; hosts = setupHosts(v); look(v);
+        l.cur = i; auto& s = f.v[i]; auto v = setupThings(s); for (auto& k : s.c.themes) v.push_back({ k.name, L"Glass saved under a name", 5, 1 }); admins = 0; for (auto* k : allItems(s.c)) if (k->admin) admins++; hosts = setupHosts(v); look(v);
     }
     LRESULT extra(UINT m, WPARAM w, LPARAM p, bool& d) override { LRESULT r = ThingWin::extra(m, w, p, d); if (d) for (auto& t : things) if (t.kind == 2) for (auto& s : f.sets) if (s.name == t.name) { t.state = 1; t.path = L"Comes with the file"; } return r; }
     void draw() override {
@@ -137,16 +138,16 @@ static void setupBring(HWND o) {
 }
 
 // ---- themes of the person's own ----
-static bool themeSave(HWND o, bool fences, Str name) {
-    Glass g = fences ? cfg.fenceGlass : cfg.glass; for (;;) {
+static bool themeSave(HWND o, bool fences, Str name, int dock) {       // from the fences' glass, or from a dock's
+    auto* from = dockBy(dock); if (!fences && !from) return false; Glass g = fences ? cfg.fenceGlass : from->glass; for (;;) {
         if (!askName(o, L"Save As A Theme", L"Keeps this glass: its colour, transparency, blur, shine, border and the rest. It joins the others in Settings \u203A Themes.", name, [](const Str& s) -> Str { Str n = setupNameWrong(s); if (!n.empty()) return n; for (int i = 0; i < glassThemeCount; i++) if (!_wcsicmp(glassThemes[i].name, s.c_str())) return L"StormDock has a theme of that name. Choose another."; return L""; })) return false;
         OwnTheme* t = 0; for (auto& k : cfg.themes) if (!_wcsicmp(k.name.c_str(), name.c_str())) t = &k; if (t) { int c = ask(o, L"Replace " + quoted(t->name) + L"?", L"You have a theme of that name already. Everything using it changes to the new look. Undo Last Change brings the old one back.", { L"Replace It", L"Choose Another Name" }); if (c < 0) return false; if (c) continue; }
-        if (!t) { int top = OWN_THEME - 1; for (auto& k : cfg.themes) top = std::max(top, k.id); cfg.themes.push_back({ top + 1, name, g }); t = &cfg.themes.back(); } g.preset = t->id; t->g = g; if (cfg.glass.preset == t->id || !fences) cfg.glass = g; if (cfg.fenceGlass.preset == t->id || fences) cfg.fenceGlass = g; commit(); return true;
+        if (!t) { int top = OWN_THEME - 1; for (auto& k : cfg.themes) top = std::max(top, k.id); cfg.themes.push_back({ top + 1, name, g }); t = &cfg.themes.back(); } g.preset = t->id; t->g = g; for (auto& d : cfg.docks) if (d.glass.preset == t->id || !fences && d.id == dock) d.glass = g; if (cfg.fenceGlass.preset == t->id || fences) cfg.fenceGlass = g; commit(); return true;
     }
 }
 static void themeMenu(HWND o, int id) {
     HMENU m = CreatePopupMenu(); AppendMenu(m, 0, 1, L"Rename\u2026"); AppendMenu(m, 0, 2, L"Delete\u2026"); POINT p; GetCursorPos(&p); int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, o, 0); DestroyMenu(m); size_t i = 0; while (i < cfg.themes.size() && cfg.themes[i].id != id) i++; if (!c || i == cfg.themes.size()) return; Str n = cfg.themes[i].name;
     if (c == 1) { if (askName(o, L"Rename Theme", L"What should it be called?", n, [id](const Str& s) -> Str { Str w = setupNameWrong(s); if (!w.empty()) return w; for (int k = 0; k < glassThemeCount; k++) if (!_wcsicmp(glassThemes[k].name, s.c_str())) return L"StormDock has a theme of that name. Choose another."; for (auto& k : cfg.themes) if (k.id != id && !_wcsicmp(k.name.c_str(), s.c_str())) return L"You have another theme of that name."; return L""; })) { cfg.themes[i].name = n; commit(); } return; }
-    int own = 0; for (auto& f : cfg.fence) if (f.theme == id) own++; if (ask(o, L"Delete " + quoted(n) + L"?", (own ? howMany(own, L"fence was given this theme by itself, and goes", L"fences were given this theme by themselves, and go") + L" back to the look for all fences. " : Str(L"The dock and fences keep how they look now. ")) + L"Undo Last Change, in the dock's right-click menu, brings it back.", { L"Delete", L"Cancel" }) != 0) return;
-    cfg.themes.erase(cfg.themes.begin() + i); for (auto& f : cfg.fence) if (f.theme == id) f.theme = -1; for (auto& l : cfg.layouts) for (auto& f : l.fences) if (f.theme == id) f.theme = -1; for (auto* g : { &cfg.glass, &cfg.fenceGlass }) if (g->preset == id) g->preset = 2; commit();
+    int own = 0; for (auto& f : cfg.fence) if (f.theme == id) own++; if (ask(o, L"Delete " + quoted(n) + L"?", (own ? howMany(own, L"fence was given this theme by itself, and goes", L"fences were given this theme by themselves, and go") + L" back to the look for all fences. " : Str(L"Docks and fences keep how they look now. ")) + L"Undo Last Change, in the dock's right-click menu, brings it back.", { L"Delete", L"Cancel" }) != 0) return;
+    cfg.themes.erase(cfg.themes.begin() + i); for (auto& f : cfg.fence) if (f.theme == id) f.theme = -1; for (auto& l : cfg.layouts) for (auto& f : l.fences) if (f.theme == id) f.theme = -1; if (cfg.fenceGlass.preset == id) cfg.fenceGlass.preset = 2; for (auto& d : cfg.docks) if (d.glass.preset == id) d.glass.preset = 2; commit();
 }
