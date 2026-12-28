@@ -14,7 +14,7 @@ $glow = [Windows.Media.RadialGradientBrush]::new((Col '#A07FD4FF'), (Col '#007FD
 foreach ($s in @(-30, 34, '#26FFFFFF'), @(18, 12, '#1AFFFFFF'), @(66, 54, '#1FFFFFFF')) {       # the slanted light on Windows 7's glass
   $g = [Windows.Media.Geometry]::Parse("M$($s[0] + 90),0 L$($s[0] + 90 + $s[1]),0 L$($s[0] + $s[1] - 20),$h L$($s[0] - 20),$h Z"); $d.DrawGeometry((Fade "0 $($s[2])", '1 #05FFFFFF'), $null, $g)
 }
-$logo = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]"$root\branding\stormdock.png"); $d.DrawRoundedRectangle([Windows.Media.SolidColorBrush]::new((Col '#50000000')), $null, (Box 35 77 94 94), 21, 21); $d.DrawImage($logo, (Box 37 75 90 90))
+$logo = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]"$root\branding\stormdock.png"); $d.DrawImage($logo, (Box 34 72 96 96))
 $d.DrawRoundedRectangle((Fade '0 #70FFFFFF', '0.48 #22FFFFFF', '0.5 #0AFFFFFF', '1 #30BFE6FF'), (Pen '#90FFFFFF' .8), (Box 12 250 140 40), 5, 5); $d.DrawRoundedRectangle($null, (Pen '#70001018' .8), (Box 11.2 249.2 141.6 41.6), 6, 6)
 $x = 20; foreach ($c in @('#FF8FD3FF', '#FF1E78C8', '#FF0B4A86'), @('#FFFFD98A', '#FFE59A0D', '#FFA86400'), @('#FFB8F09A', '#FF4FA82C', '#FF256B10'), @('#FFFFA99C', '#FFD2402C', '#FF8A1A0C'), @('#FFD9C4FF', '#FF8456C8', '#FF4C2A8C')) {
   $z = $(if ($x -gt 60 -and $x -lt 80) { 30 } else { 21 }); $y = 283 - $z; $d.DrawRoundedRectangle((Fade "0 $($c[0])", "0.5 $($c[1])", "0.51 $($c[2])", "1 $($c[1])"), (Pen '#90000000' .7), (Box $x $y $z $z), 4, 4); $d.DrawRoundedRectangle((Fade '0 #C0FFFFFF', '1 #20FFFFFF'), $null, (Box ($x + 1.2) ($y + 1.2) ($z - 2.4) ($z * .44)), 3, 3); $x += $z + 3.5

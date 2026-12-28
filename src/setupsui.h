@@ -4,10 +4,12 @@ void background(std::function<void()>);
 enum { WM_UI_DONE = WM_APP + 60 };
 
 static void modal(Win& w, Boxes* b = 0) {       // until the window closes. Text boxes come first in the Tab order
-    MSG m; while (w.h && GetMessage(&m, 0, 0, 0)) {
+    MSG m; bool quit = false; while (w.h) {
+        if (!GetMessage(&m, 0, 0, 0)) { quit = true; w.close(); continue; }      // StormDock was told to close: finish here, then pass that on
         if (b && w.h && IsChild(w.h, m.hwnd) && m.message == WM_KEYDOWN) { if (m.wParam == VK_RETURN) { b->okKey(); continue; } if (m.wParam == VK_ESCAPE) { w.close(); continue; } if (m.wParam == VK_TAB) { SetFocus(w.h); w.focus = GetKeyState(VK_SHIFT) < 0 ? std::max(0, w.count - 1) : 0; w.showFocus = true; w.redraw(); continue; } }
         TranslateMessage(&m); DispatchMessage(&m);
     }
+    if (quit) PostQuitMessage(0);
 }
 
 // Something that can take a while, off to one side. The window only appears if it does.

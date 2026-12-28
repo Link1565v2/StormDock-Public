@@ -1,6 +1,7 @@
 // Finding and scaling icons. Everything here may run on a background thread, as network folders can be slow.
 #include "common.h"
 #include <mutex>
+#include <map>
 
 ComPtr<IWICImagingFactory> wic;
 
@@ -51,12 +52,28 @@ static bool fromIcon(HICON h, Pix& p) {
     if (i.hbmColor) DeleteObject(i.hbmColor); if (i.hbmMask) DeleteObject(i.hbmMask); return ok;
 }
 
-int iconCount(const Str& f) { UINT n = PrivateExtractIcons(f.c_str(), 0, 0, 0, 0, 0, 0, 0); return n == 0xFFFFFFFF ? 0 : (int)n; }
+// 16-bit programs and libraries, from Windows 3 to 98 (moricons.dll, progman.exe...). 64-bit Windows can't read the icons in those, so they're looked up here
+struct Old16 {
+    std::string d; std::map<int, std::pair<UINT, UINT>> icons; std::vector<std::pair<int, std::pair<UINT, UINT>>> groups;
+    UINT w(size_t p) const { return p + 2 <= d.size() ? (BYTE)d[p] | (BYTE)d[p + 1] << 8 : 0; } UINT dw(size_t p) const { return w(p) | w(p + 2) << 16; }
+    bool open(const Str& f) {
+        HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return false; DWORD n = 0; LARGE_INTEGER z{}; d.assign(64, 0); bool ok = ReadFile(h, &d[0], 64, &n, 0) && n == 64 && d[0] == 'M' && d[1] == 'Z' && GetFileSizeEx(h, &z) && z.QuadPart < 64 << 20; UINT ne = ok ? dw(60) : 0; char k[2]{}; LARGE_INTEGER to; to.QuadPart = ne;
+        ok = ok && ne && SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, k, 2, &n, 0) && n == 2 && k[0] == 'N' && k[1] == 'E'; if (ok) { d.assign((size_t)z.QuadPart, 0); to.QuadPart = 0; ok = SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, &d[0], (DWORD)d.size(), &n, 0) && n == d.size(); } CloseHandle(h); if (!ok) return false;
+        size_t p = ne + w(ne + 0x24); if (w(ne + 0x24) == w(ne + 0x26)) return true; UINT shift = w(p); if (shift > 16) return true; p += 2;
+        for (UINT type; p + 8 <= d.size() && (type = w(p)) != 0; ) { UINT c = w(p + 2); p += 8; for (UINT i = 0; i < c && p + 12 <= d.size(); i++, p += 12) { ULONGLONG at = (ULONGLONG)w(p) << shift, len = (ULONGLONG)w(p + 2) << shift; if (at + len > d.size()) len = at < d.size() ? d.size() - at : 0; if (!len) continue; int id = w(p + 6) & 0x8000 ? w(p + 6) & 0x7FFF : 0; if (type == 0x8003) icons[id] = { (UINT)at, (UINT)len }; else if (type == 0x800E) groups.push_back({ id, { (UINT)at, (UINT)len } }); } } return true;
+    }
+    HICON icon(int index) const {
+        const std::pair<UINT, UINT>* g = 0; if (index >= 0) { if (index < (int)groups.size()) g = &groups[index].second; } else for (auto& k : groups) if (k.first == -index) g = &k.second; if (!g || g->second < 6) return 0; const std::pair<UINT, UINT>* best = 0; int most = -1;
+        for (UINT i = 0, n = w(g->first + 4); i < n && 6 + (i + 1) * 14 <= g->second; i++) { size_t e = g->first + 6 + i * 14; auto r = icons.find(w(e + 12)); if (r == icons.end() || r->second.second < 40) continue; int wd = (BYTE)d[e] ? (BYTE)d[e] : 256, bits = w(r->second.first + 14) * w(r->second.first + 12), v = wd * 64 + bits; if (v > most) { most = v; best = &r->second; } }
+        return best ? CreateIconFromResourceEx((BYTE*)d.data() + best->first, best->second, TRUE, 0x00030000, 0, 0, 0) : 0;
+    }
+};
+int iconCount(const Str& f) { UINT n = PrivateExtractIcons(f.c_str(), 0, 0, 0, 0, 0, 0, 0); if (n && n != 0xFFFFFFFF) return (int)n; Old16 o; return isIconLibrary(f) && o.open(f) ? (int)o.groups.size() : 0; }
 
 static bool extract(const Str& f, int index, int want, Pix& p) {
     // Ask which stored picture Windows would use at each size: the smallest size giving the same one as 256 is about its true size.
     auto idAt = [&](int s) { HICON h = 0; UINT id = 0; UINT n = PrivateExtractIcons(f.c_str(), index, s, s, &h, &id, 1, 0); if (h) DestroyIcon(h); return n == 1 && h ? id : 0; };
-    UINT big = idAt(256); if (!big) return false; int size = 256;
+    UINT big = idAt(256); if (!big) { Old16 o; HICON h = o.open(f) ? o.icon(index) : 0; if (!h) return false; bool ok = fromIcon(h, p); DestroyIcon(h); if (ok) p = fit(p, want); return ok; } int size = 256;
     for (int s : { 32, 48, 64, 96, 128 }) if (idAt(s) == big) { size = s <= 64 ? s : 256; break; }
     HICON h = 0; UINT id; PrivateExtractIcons(f.c_str(), index, size, size, &h, &id, 1, 0); if (!h) return false;
     bool ok = fromIcon(h, p); DestroyIcon(h); if (ok) p = fit(p, want); return ok;
@@ -106,17 +123,18 @@ static bool chosen(const Str& look, int im, int want, Pix& p) {
 }
 static bool styled(const Str& look, int im, int sh, int want, Pix& p) {
     if (chosen(look, im, want, p)) return true; Str style = look.substr(0, look.find(L'|')); if (style.empty()) return false; Str d = iconSetDir(style) + L"\\";
-    struct { const wchar_t* n; int id; } tries[] = { { L"imageres", im }, { L"shell32", sh } };
+    static const int older[][2] = { { 183, 35 },{ 112, 235 },{ 113, 236 },{ 108, 237 },{ 189, 238 } }; int old = 0; for (auto& o : older) if (o[0] == im) old = o[1];        // Windows 95 to XP had a desktop of their own in shell32.dll, and XP these folders
+    struct { const wchar_t* n; int id; } tries[] = { { L"imageres", im }, { L"shell32", old }, { L"shell32", sh }, { L"shell32", im == 143 ? 4 : 0 } };
     for (auto& t : tries) if (t.id) {
         Str f = d + t.n + L"_" + std::to_wstring(t.id) + L".ico"; if (PathFileExists(f.c_str()) && decodePicture(f, want, p)) return true;
-        for (auto e : { L".dll", L".dll.mun" }) { f = d + t.n + e; if (PathFileExists(f.c_str()) && extract(f, -t.id, want, p)) return true; }
+        f = iconLibOf(iconSetDir(style), t.n[0] == L'i'); if (!f.empty() && extract(f, -t.id, want, p)) return true;
     }
     return false;
 }
 
 int windowsIcon(const WindowsIcon& w, const Str& look, int want, Pix& p) { return chosen(look, w.im, want, p) ? 1 : styled(look, w.im, w.sh, want, p) ? 2 : loadIconFile(L"imageres.dll,-" + std::to_wstring(w.im), want, p) ? 3 : 0; }
 
-static bool ownFolderIcon(const Str& dir, Str& spec) {      // the icon set in the folder's own properties
+bool ownFolderIcon(const Str& dir, Str& spec) {      // the icon set in the folder's own properties
     wchar_t v[MAX_PATH]; Str f = dir + (dir.back() == L'\\' ? L"" : L"\\") + L"desktop.ini";
     if (GetPrivateProfileString(L".ShellClassInfo", L"IconResource", L"", v, MAX_PATH, f.c_str())) spec = v;
     else if (GetPrivateProfileString(L".ShellClassInfo", L"IconFile", L"", v, MAX_PATH, f.c_str())) { spec = v; GetPrivateProfileString(L".ShellClassInfo", L"IconIndex", L"0", v, MAX_PATH, f.c_str()); spec += Str(L",") + v; }

@@ -89,14 +89,16 @@ static void paint(Box& b);
 struct Wall { Pix pic; POINT at{}; int radius = 0; }; static std::shared_ptr<Wall> wall; static bool wallBusy, wallAgain; static ULONGLONG wallAt; static int wallFor = 0;
 static Glass lookOf(const Fence& f) { Glass g = f.theme >= 0 && f.theme != 2 ? glassPreset(f.theme) : cfg.fenceMatch ? cfg.glass : cfg.fenceGlass; if (f.colour >= 0) { g.tint = RGB(f.colour >> 16 & 255, f.colour >> 8 & 255, f.colour & 255); g.matchWindows = false; } if (f.opacity >= 0) g.intensity = f.opacity; g.tray = false; return g; }
 static int blurWanted() { int m = 0; for (auto& f : cfg.fence) { Glass g = lookOf(f); if (g.intensity < 100) m = std::max(m, g.blur); } return m; }
+bool desktopPicture(Pix& o, POINT& at) {
+    HWND p = FindWindow(L"Progman", 0); RECT r; if (!p || IsHungAppWindow(p) || !GetWindowRect(p, &r) || r.right <= r.left) return false; o = {}; at = { r.left, r.top };
+    int w = r.right - r.left, h = r.bottom - r.top, W = w / 4, H = h / 4; HDC s = GetDC(0), a = CreateCompatibleDC(s), c = CreateCompatibleDC(s); HBITMAP m = CreateCompatibleBitmap(s, w, h); BITMAPINFO i{}; i.bmiHeader = { sizeof i.bmiHeader, W, -H, 1, 32 }; void* bits = 0; HBITMAP q = CreateDIBSection(c, &i, 0, &bits, 0, 0);
+    if (m && q && W > 0 && H > 0) { HGDIOBJ x = SelectObject(a, m), y = SelectObject(c, q); if (PrintWindow(p, a, PW_RENDERFULLCONTENT)) { SetStretchBltMode(c, HALFTONE); SetBrushOrgEx(c, 0, 0, 0); StretchBlt(c, 0, 0, W, H, a, 0, 0, w, h, SRCCOPY); GdiFlush(); o.w = W; o.h = H; o.px.assign((UINT32*)bits, (UINT32*)bits + (size_t)W * H); UINT32 any = 0; for (auto& v : o.px) { any |= v & 0xFFFFFF; v |= 0xFF000000; } if (!any) o = {}; } SelectObject(a, x); SelectObject(c, y); }     // all black: Windows wouldn't give it, so there is no blur
+    if (m) DeleteObject(m); if (q) DeleteObject(q); DeleteDC(a); DeleteDC(c); ReleaseDC(0, s); return o.w > 0;
+}
 static void wallTake() {
     int blur = blurWanted(); if (!blur || !taken) { wall.reset(); wallFor = 0; return; } if (wallBusy) { wallAgain = true; return; } wallBusy = true; wallAt = GetTickCount64(); wallFor = blur; HWND to = hF;
     background([to, blur] {
-        auto* o = new Wall; HWND p = FindWindow(L"Progman", 0); RECT r; if (p && !IsHungAppWindow(p) && GetWindowRect(p, &r) && r.right > r.left) {
-            int w = r.right - r.left, h = r.bottom - r.top, W = w / 4, H = h / 4; HDC s = GetDC(0), a = CreateCompatibleDC(s), c = CreateCompatibleDC(s); HBITMAP m = CreateCompatibleBitmap(s, w, h); BITMAPINFO i{}; i.bmiHeader = { sizeof i.bmiHeader, W, -H, 1, 32 }; void* bits = 0; HBITMAP q = CreateDIBSection(c, &i, 0, &bits, 0, 0);
-            if (m && q && W > 0 && H > 0) { HGDIOBJ x = SelectObject(a, m), y = SelectObject(c, q); if (PrintWindow(p, a, PW_RENDERFULLCONTENT)) { SetStretchBltMode(c, HALFTONE); SetBrushOrgEx(c, 0, 0, 0); StretchBlt(c, 0, 0, W, H, a, 0, 0, w, h, SRCCOPY); GdiFlush(); o->pic.w = W; o->pic.h = H; o->pic.px.assign((UINT32*)bits, (UINT32*)bits + (size_t)W * H); UINT32 any = 0; for (auto& v : o->pic.px) { any |= v & 0xFFFFFF; v |= 0xFF000000; } if (!any) o->pic = {}; } SelectObject(a, x); SelectObject(c, y); }     // all black: Windows wouldn't give it, so there is no blur
-            if (m) DeleteObject(m); if (q) DeleteObject(q); DeleteDC(a); DeleteDC(c); ReleaseDC(0, s); o->at = { r.left, r.top }; o->radius = std::max(1, (int)(blur * .11f + .5f)); if (o->pic.w) blurPix(o->pic, o->radius);
-        }
+        auto* o = new Wall; if (desktopPicture(o->pic, o->at)) { o->radius = std::max(1, (int)(blur * .11f + .5f)); blurPix(o->pic, o->radius); }
         if (!PostMessage(to, WM_F_WALL, 0, (LPARAM)o)) delete o;
     });
 }

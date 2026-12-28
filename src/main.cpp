@@ -6,7 +6,21 @@ HWND hMain; HINSTANCE hInst; bool testMode, ownData; ComPtr<ID2D1Factory> d2d; C
 bool dockMessage(UINT, WPARAM, LPARAM); void dockTaskbarBack();
 static NOTIFYICONDATA tray; static UINT taskbarMsg, openMsg; static ULONG binReg; static int notePage = -1;
 
-static void trayAdd() { tray = { sizeof tray }; tray.hWnd = hMain; tray.uID = 1; tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP; tray.uCallbackMessage = WM_APP_TRAY; LoadIconMetric(hInst, MAKEINTRESOURCE(1), LIM_SMALL, &tray.hIcon); wcscpy_s(tray.szTip, L"StormDock"); Shell_NotifyIcon(NIM_ADD, &tray); tray.uVersion = NOTIFYICON_VERSION_4; Shell_NotifyIcon(NIM_SETVERSION, &tray); }
+// In the tray, the taskbar and windows the logo is a white D (icon 3), or a black one (icon 2) where what's behind it is light. Icon 1, the D on a black square, is the program's own: files and shortcuts show it. Windows' light or dark taskbar decides for the tray and the taskbar.
+static int taskbarLogo() { DWORD v = 0, n = sizeof v; RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", RRF_RT_REG_DWORD, 0, &v, &n); return v ? 2 : 3; }
+void taskbarApart(HWND h, bool on) {         // with a shortcut in the Start menu the taskbar would show that one's icon, the black square; under a name of its own a window shows its own. The taskbar keeps one icon for a name, so each colour has one. Taken off again before the window goes
+    static const PROPERTYKEY id = { { 0x9F4C2855, 0x9F79, 0x4B39, { 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3 } }, 5 }; ComPtr<IPropertyStore> s; if (FAILED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&s)))) return; PROPVARIANT v{}; if (on) v.vt = VT_LPWSTR, v.pwszVal = (LPWSTR)(taskbarLogo() == 2 ? L"StormDock.Black" : L"StormDock.White"); s->SetValue(id, v);
+}
+static void bigIcon(HWND h) {         // the taskbar only looks again when the title bar's icon changes, so that one goes away and comes back
+    LPARAM bar = SendMessage(h, WM_GETICON, ICON_SMALL, 0); if (bar) SendMessage(h, WM_SETICON, ICON_SMALL, 0);
+    SendMessage(h, WM_SETICON, ICON_BIG, (LPARAM)LoadImage(hInst, MAKEINTRESOURCE(taskbarLogo()), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED)); if (bar) SendMessage(h, WM_SETICON, ICON_SMALL, bar); taskbarApart(h, true);
+}
+void taskbarIcon(HWND h) { SendMessage(h, WM_SETICON, ICON_SMALL, (LPARAM)LoadImage(hInst, MAKEINTRESOURCE(3), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)); bigIcon(h); }       // the small one is for the title bar, which is always dark
+static void taskbarColours() {
+    static int was = 0; int now = taskbarLogo(); if (now == was) return; was = now; HICON old = tray.hIcon; if (SUCCEEDED(LoadIconMetric(hInst, MAKEINTRESOURCE(now), LIM_SMALL, &tray.hIcon))) { NOTIFYICONDATA n = tray; n.uFlags = NIF_ICON; Shell_NotifyIcon(NIM_MODIFY, &n); if (old) DestroyIcon(old); } else tray.hIcon = old;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM) -> BOOL { wchar_t c[32]; if (GetClassName(h, c, 32) && (!wcscmp(c, L"StormDockUi") || !wcscmp(c, L"#32770") && SendMessage(h, WM_GETICON, ICON_BIG, 0))) bigIcon(h); return TRUE; }, 0);
+}
+static void trayAdd() { if (tray.hIcon) DestroyIcon(tray.hIcon); tray = { sizeof tray }; tray.hWnd = hMain; tray.uID = 1; tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP; tray.uCallbackMessage = WM_APP_TRAY; LoadIconMetric(hInst, MAKEINTRESOURCE(taskbarLogo()), LIM_SMALL, &tray.hIcon); wcscpy_s(tray.szTip, L"StormDock"); Shell_NotifyIcon(NIM_ADD, &tray); tray.uVersion = NOTIFYICON_VERSION_4; Shell_NotifyIcon(NIM_SETVERSION, &tray); }
 void trayNote(const Str& t, const Str& s, int page) { notePage = page; NOTIFYICONDATA n = tray; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_USER | NIIF_NOSOUND; wcsncpy_s(n.szInfoTitle, t.c_str(), _TRUNCATE); wcsncpy_s(n.szInfo, s.c_str(), _TRUNCATE); Shell_NotifyIcon(NIM_MODIFY, &n); }
 
 void darkMenus() {
@@ -18,7 +32,7 @@ bool startsWithWindows() { return !RegGetValue(HKEY_CURRENT_USER, RUNKEY, L"Stor
 void setStartWithWindows(bool on) { if (testMode) return; HKEY k; if (RegOpenKeyEx(HKEY_CURRENT_USER, RUNKEY, 0, KEY_SET_VALUE, &k)) return; if (on) { wchar_t me[MAX_PATH]; GetModuleFileName(0, me, MAX_PATH); Str v = L"\"" + Str(me) + L"\""; RegSetValueEx(k, L"StormDock", 0, REG_SZ, (BYTE*)v.c_str(), (DWORD)(v.size() + 1) * 2); } else RegDeleteValue(k, L"StormDock"); RegCloseKey(k); }
 
 int ask(HWND o, const Str& title, const Str& text, std::vector<Str> b, bool warn) {
-    std::vector<TASKDIALOG_BUTTON> v; for (size_t i = 0; i < b.size(); i++) v.push_back({ 100 + (int)i, b[i].c_str() }); TASKDIALOGCONFIG c{ sizeof c }; c.hwndParent = o; c.hInstance = hInst; c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW; c.pszWindowTitle = L"StormDock"; c.pszMainInstruction = title.c_str(); c.pszContent = text.c_str(); c.pszMainIcon = warn ? TD_WARNING_ICON : MAKEINTRESOURCE(1); if (!warn) c.pszMainIcon = MAKEINTRESOURCE(1); c.cButtons = (UINT)v.size(); c.pButtons = v.data(); int r = 0; TaskDialogIndirect(&c, &r, 0, 0); return r >= 100 ? r - 100 : -1;
+    std::vector<TASKDIALOG_BUTTON> v; for (size_t i = 0; i < b.size(); i++) v.push_back({ 100 + (int)i, b[i].c_str() }); TASKDIALOGCONFIG c{ sizeof c }; c.hwndParent = o; c.hInstance = hInst; c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW; c.pszWindowTitle = L"StormDock"; c.pszMainInstruction = title.c_str(); c.pszContent = text.c_str(); c.pszMainIcon = warn ? TD_WARNING_ICON : MAKEINTRESOURCE(2); c.cButtons = (UINT)v.size(); c.pButtons = v.data(); c.pfCallback = [](HWND h, UINT m, WPARAM, LPARAM, LONG_PTR) -> HRESULT { if (m == TDN_CREATED) bigIcon(h); else if (m == TDN_DESTROYED) taskbarApart(h, false); return S_OK; }; int r = 0; TaskDialogIndirect(&c, &r, 0, 0); return r >= 100 ? r - 100 : -1;
 }
 
 std::vector<Str> pickFiles(HWND o, const Str& title, bool folder, bool many, const wchar_t* filter) {
@@ -77,27 +91,27 @@ void dockItemMenu(int n, POINT p) {
 }
 
 static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == taskbarMsg && taskbarMsg) { trayAdd(); dockTaskbarBack(); return 0; } if (m == openMsg && openMsg) { openSettings(0); return 0; } if (hMain && dockMessage(m, w, l)) return 0;
+    if (m == taskbarMsg && taskbarMsg) { trayAdd(); dockTaskbarBack(); return 0; } if (m == openMsg && openMsg) { openSettings(0); return 0; } if (hMain && skinsMessage(m, w, l)) return 1; if (hMain && dockMessage(m, w, l)) return 0;
     switch (m) {
     case WM_APP_SECOND: { static bool told = false; if (l && !told) trayNote(L"Second Backup Folder Can't Be Reached", L"Your settings are saved and in the main backup folder. The second copies will be added when " + cfg.backupDir + L" is back."); told = l != 0; return 0; }
     case WM_TIMER: if (w == 99) dockFrame(); return 0;     // menus run their own loop, so the main one can't animate
     case WM_APP_TRAY: { UINT e = LOWORD(l); if (e == NIN_SELECT || e == NIN_KEYSELECT) dockReveal(true); else if (e == WM_LBUTTONDBLCLK) openSettings(0); else if (e == NIN_BALLOONUSERCLICK && notePage >= 0) openSettings(notePage); else if (e == WM_CONTEXTMENU) { POINT p{ GET_X_LPARAM(w), GET_Y_LPARAM(w) }; dockMenu(p); } return 0; }
     case WM_APP_BIN: { LONG ev; PIDLIST_ABSOLUTE* p; HANDLE k = SHChangeNotification_Lock((HANDLE)w, (DWORD)l, &p, &ev); if (k) SHChangeNotification_Unlock(k); binChanged(); return 0; }
-    case WM_DISPLAYCHANGE: dockDisplayChanged(); fencesDisplay(); return 0; case WM_DEVICECHANGE: if (w == 0x8000 || w == 0x8004) dockReloadIcons(); return TRUE;
-    case WM_SETTINGCHANGE: if (w == SPI_SETDESKWALLPAPER) fencesWallpaper(); if (w == SPI_SETWORKAREA) { dockDisplayChanged(); fencesDisplay(); } else if (l && !wcscmp((PCWSTR)l, L"ImmersiveColorSet")) { static bool was = transparencyOn(); if (was != transparencyOn()) { was = !was; dockLayout(); } else dockRedraw(); uiRefresh(); } return 0;
-    case WM_DWMCOLORIZATIONCOLORCHANGED: dockRedraw(); fencesApply(); return 0; case WM_ENDSESSION: if (w) Shell_NotifyIcon(NIM_DELETE, &tray); return 0; case WM_CLOSE: DestroyWindow(h); return 0; case WM_DESTROY: SHChangeNotifyDeregister(binReg); Shell_NotifyIcon(NIM_DELETE, &tray); fencesStop(); dockDestroy(); PostQuitMessage(0); return 0;
+    case WM_DISPLAYCHANGE: dockDisplayChanged(); fencesDisplay(); skinsWallpaper(); return 0; case WM_DEVICECHANGE: if (w == 0x8000 || w == 0x8004) dockReloadIcons(); return TRUE;
+    case WM_SETTINGCHANGE: if (w == SPI_SETDESKWALLPAPER) { fencesWallpaper(); skinsWallpaper(); } if (w == SPI_SETWORKAREA) { dockDisplayChanged(); fencesDisplay(); } else if (l && !wcscmp((PCWSTR)l, L"ImmersiveColorSet")) { taskbarColours(); static bool was = transparencyOn(); if (was != transparencyOn()) { was = !was; dockLayout(); } else dockRedraw(); uiRefresh(); } return 0;
+    case WM_DWMCOLORIZATIONCOLORCHANGED: dockRedraw(); fencesApply(); return 0; case WM_ENDSESSION: if (w) { skinsStop(); Shell_NotifyIcon(NIM_DELETE, &tray); } return 0; case WM_CLOSE: DestroyWindow(h); return 0; case WM_DESTROY: SHChangeNotifyDeregister(binReg); Shell_NotifyIcon(NIM_DELETE, &tray); skinsStop(); fencesStop(); dockDestroy(); PostQuitMessage(0); return 0;
     }
     return DefWindowProc(h, m, w, l);
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
-    hInst = hi; int n; PWSTR* a = CommandLineToArgvW(GetCommandLine(), &n); int code = 0; if (fencesArg(a, n, code)) return code; Str imp, icons, set; for (int i = 1; i < n; i++) { Str s = a[i]; if (s == L"--data" && i + 1 < n) dataDir = a[++i], ownData = true; else if (s == L"--test") testMode = true; else if (s == L"--import" && i + 1 < n) imp = a[++i]; else updateArg(a, n, i); }
+    hInst = hi; int n; PWSTR* a = CommandLineToArgvW(GetCommandLine(), &n); int code = 0; if (fencesArg(a, n, code) || skinsArg(a, n, code)) return code; Str imp, icons, set; for (int i = 1; i < n; i++) { Str s = a[i]; if (s == L"--data" && i + 1 < n) dataDir = a[++i], ownData = true; else if (s == L"--test") testMode = true; else if (s == L"--import" && i + 1 < n) imp = a[++i]; else updateArg(a, n, i); }
     if (dataDir.empty()) { PWSTR p = 0; SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, 0, &p); dataDir = Str(p) + L"\\StormDock"; CoTaskMemFree(p); }
     Str key = dataDir; CharLowerBuff(&key[0], (DWORD)key.size()); for (auto& c : key) if (c == L'\\') c = L'/'; openMsg = RegisterWindowMessage((L"StormDockOpen " + key).c_str()); taskbarMsg = RegisterWindowMessage(L"TaskbarCreated"); HANDLE single = CreateMutex(0, FALSE, (L"Local\\StormDock " + key).c_str()); if (GetLastError() == ERROR_ALREADY_EXISTS) { AllowSetForegroundWindow(ASFW_ANY); PostMessage(HWND_BROADCAST, openMsg, 0, 0); return 0; }
     if (FAILED(OleInitialize(0))) return 1; INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_STANDARD_CLASSES }; InitCommonControlsEx(&ic); { ComPtr<ID2D1Factory1> f; if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, f.GetAddressOf()))) d2d = f; } DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)dwrite.GetAddressOf()); CoCreateInstance(CLSID_WICImagingFactory, 0, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)); if (!d2d || !dwrite || !wic) return 1;
     darkMenus();
     Str note; bool had = loadConfig(note); WNDCLASS c{}; c.lpfnWndProc = mainProc; c.hInstance = hi; c.lpszClassName = L"StormDockMain"; RegisterClass(&c); HWND w = CreateWindowEx(WS_EX_TOOLWINDOW, L"StormDockMain", L"StormDock", WS_POPUP, 0, 0, 0, 0, 0, 0, hi, 0); hMain = w; ChangeWindowMessageFilterEx(w, taskbarMsg, MSGFLT_ALLOW, 0); trayAdd();
-    if (!had) { cfg = Config(); cfg.items = { bare(IT_BIN) }; if (!imp.empty()) { Str r; importObjectDock(imp, cfg, r); } } dockCreate(); if (!had) { changed(); dockReloadIcons(); } fencesStart();
+    if (!had) { cfg = Config(); cfg.items = { bare(IT_BIN) }; if (!imp.empty()) { Str r; importObjectDock(imp, cfg, r); } } dockCreate(); if (!had) { changed(); dockReloadIcons(); } fencesStart(); skinsApply();
     PIDLIST_ABSOLUTE bin = 0; if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_RecycleBinFolder, 0, 0, &bin))) { SHChangeNotifyEntry e{ bin, TRUE }; binReg = SHChangeNotifyRegister(w, SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery, SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR | SHCNE_UPDATEITEM | SHCNE_UPDATEIMAGE, WM_APP_BIN, 1, &e); ILFree(bin); }
     updateStart(); if (!note.empty()) trayNote(L"StormDock Restored Its Settings", note);
     if (!had && imp.empty() && !testMode) { Str od = findObjectDock(); if (!od.empty() && ask(0, L"Import Your ObjectDock Setup?", L"StormDock found your ObjectDock icons and settings. ObjectDock itself isn't changed.", { L"Import", L"Start Empty" }) == 0) { cfg.items.clear(); runImport(0, od); } dockReveal(true); }

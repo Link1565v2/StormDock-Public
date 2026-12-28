@@ -1,6 +1,6 @@
 # StormDock
 
-A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty, and optional fences to tidy the desktop. Install it, or run it as a single file.
+A light dock for Windows 10 and 11: icons on any screen edge, zoom on hover, Windows 7 style glass, a Recycle Bin that shows full or empty, optional fences to tidy the desktop, and optional skins for other programs' windows. Install it, or run it as a single file.
 
 - **[Download The Installer](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDockSetup.exe)** (StormDockSetup.exe): you choose the folder, where backups go, the shortcuts and whether it starts with Windows.
 - **[Download StormDock.exe](https://github.com/Link1565v2/StormDock-Public/releases/latest/download/StormDock.exe)** alone: put it in a folder of its own and run it. Nothing is installed.
@@ -20,7 +20,9 @@ Neither has a Windows code-signing certificate, so Windows may warn that it does
 - **Settings:** right-click the dock or the tray icon. Ctrl+Shift+click an icon runs it as administrator.
 - **Network locations:** nothing on another PC is touched until that PC has answered a quick check, so an offline one never holds up the dock. Its icon fades and says (Offline); clicking it offers Try Again or Open Anyway.
 - **Appearance:** an accent colour for the windows, running indicators and drop marker. Icons bounce when clicked; Settings › Dock turns that off. The names above icons can be any size, font and colour, with or without a background.
-- **Icons:** Settings › Icons › Import Icons takes .ico files, pictures, .dll files and whole folders, and keeps its own copies. A set holding `imageres` or `shell32` icons (as a .dll, or files named like `imageres_3.ico`) can also stand in for Windows' own folder, drive and bin icons.
+- **Icons:** Settings › Icons › Import Icons takes .ico files, pictures, .dll files and whole folders, and keeps its own copies; your files are only read. A folder with folders inside becomes one set for each, listed together under the folder's name, with the icons that weren't in a subfolder under **Main Folder** at the top. Or put everything in one big set. Large folders show progress and can be stopped part-way.
+- **Doubles:** Skip Doubles, on unless you turn it off, leaves out any file that is exactly the same as one you already have, whatever it's called, and lists what it skipped. Different pictures with the same name are all kept. Settings › Icons › Your Icon Sets › Find Doubles clears ones already there: dock icons and saved setups that use one move to the copy that stays, and the rest go to the Recycle Bin.
+- **Windows' own icons:** a set holding `imageres` or `shell32` icons can stand in for Windows' folder, drive and bin icons. It can be the .dll from any Windows from 95 to 11 (also renamed, or the `.dll.mun` file newer versions keep the icons in), or files named like `imageres_3.ico`. Icons in 16-bit files such as Windows 95's `moricons.dll` can be read too.
 - **Moving from ObjectDock:** Import From ObjectDock finds its setup by itself. ObjectDock's files are only read.
 
 ## Desktop fences
@@ -45,6 +47,18 @@ Settings › Themes has 14 looks for the dock, the fences or both: Windows 7 gla
 
 **Your own themes:** when you like what you've made, choose Save As A Theme in Settings › Glass. It appears first in Settings › Themes, under Your Own, and works for the dock, the fences and single fences. Its ⋯ button renames or deletes it; saving again under the same name replaces it.
 
+## Window skins
+
+Window skins put a different frame on other programs' windows: title bar, borders and buttons, and a matching taskbar. They are off until you turn them on in Settings › Window Skins. Ten come with StormDock, in the style of Windows XP (three colours, and one in red and gold), Zune, Media Center (light and dark), Windows 7, Vista and Windows Classic. StormDock draws them all itself and uses none of Microsoft's pictures.
+
+- **Every window gets a frame.** A program that uses Windows' own title bar gets the skin's whole title bar. One that draws its own, such as a browser, Notepad, Terminal or File Explorer, keeps its tabs where they are, with the skin's edge around the window and the skin's buttons in the corner. Its tabs and toolbar take the skin's colour, and File Explorer gets round Back and Forward arrows; Colour Their Toolbars Too in Settings › Window Skins › Programs turns that off. Inside File Explorer the scroll bars, column headings and status bar match the skin too, which Skin Inside File Explorer on the same page turns off; in dark mode they stay as they are. If File Explorer ever crashes twice that way, StormDock stops doing it by itself. Those programs can be set to Colours Only or Leave Alone instead. What's inside other programs and the Start menu stay as they are.
+- **The taskbar** gets a bar in the skin's look, with a Start button and a named button for each window. It is as tall as the taskbar was in that Windows, so your windows get a little more room; As Tall As Windows' Own keeps today's height. Windows' own taskbar is hidden while it shows, and comes back when you turn the bar off in Settings › Window Skins › Taskbar or StormDock closes or crashes. Right-click the bar to see Windows' one for a moment. The Start button can be a picture of your own. Programs pinned to Windows' taskbar don't show on it.
+- **Which programs:** the Programs list has Every Program It Suits, or Only The Ones I Choose. Many games, launchers, security programs and password managers are known to StormDock and never loaded into, and neither is anything run as administrator. If you have a game with anti-cheat that isn't left out, turn it off in the list first.
+- **Your own:** Make Your Own starts from the chosen skin and shows each change as you make it. Pick a look (Original XP, Glossy, Zune or Windows 7 Glass) and a main colour, and StormDock works out the matching shades. The buttons can have colours of their own. The ⋯ button changes, exports or deletes one, and Import adds one somebody sent you. A `.stormskin` file is plain text with colours, sizes and, if its maker added them, pictures for the title bar, edges and buttons. Nothing in it can run. Export one to see how it's written.
+- **Glass skins** show a blurred still of the wallpaper, not the windows behind.
+
+**How it works, and the risk:** nothing is loaded into programs that draw their own title bar, except File Explorer: their frame is a separate window that follows them. To draw the frame of a program with an ordinary title bar, or what's inside File Explorer, StormDock loads a small file into that program while it runs. No program or Windows file is changed, and every window gets its usual frame back when you turn skins off or StormDock closes or crashes. The small file stays loaded, doing nothing, until that program closes. A fault in it could crash the program, and with File Explorer that means the taskbar and desktop restart too. Some security programs may object to it. StormDock leaves a program out after it crashes twice while wearing a skin, turns skins off if several crash within an hour, and pauses them after three starts that end early.
+
 ## Saved setups
 
 Settings › Saved Setups keeps how StormDock is set up under a name, so you can go back to it or move it to another PC. Saved setups are also in the menu you get by right-clicking the dock.
@@ -65,7 +79,7 @@ Settings are in `%APPDATA%\StormDock\settings.ini`, as plain text. Every change 
 
 ## Updates
 
-Settings › Updates looks at this repository's releases: Install Automatically, Tell Me First (the default) or Off, and Check Now. Automatic updates wait until nobody has used the PC for 5 minutes and nothing is on the full screen.
+Settings › Updates looks at this repository's releases: Install Automatically, Tell Me First (the default) or Off, and Check Now. Automatic updates wait until nobody has used the PC for 5 minutes and nothing is on the full screen. Updating works with window skins on, and nothing has to be closed or restarted: the new version's skin parts go beside the old ones, which are taken away once no program is using them.
 
 A download must come from this repository over HTTPS and match the size and SHA-256 GitHub gives for it, its release's version and, once a signing key is set, StormDock's signature. The old exe is kept beside the new one as `StormDock.old.exe`; if the new one doesn't start within 30 seconds, the old one is put back. Settings aren't touched, and the last result is in `update.ini` beside them. If StormDock can't write to its own folder it says so and changes nothing.
 
@@ -79,7 +93,7 @@ A download must come from this repository over HTTPS and match the size and SHA-
 
 StormDock is provided **as is, with no warranty of any kind**, and you use it **at your own risk**. The StormDock authors aren't liable for any loss or damage from using it. The full terms are sections 15 and 16 of the [AGPL-3.0](LICENSE).
 
-On your PC it writes its settings, saved setups, imported icons and backups to the folders above, plus a second backup folder if you choose one. A backup folder of your own choice is noted in the registry. Start With Windows adds one startup entry for your account, and Always Visible keeps a strip of the screen free while it runs. Fences, if you turn them on, hide Windows' own desktop icons while StormDock runs. Moving, copying, renaming or deleting a file in a fence does the same to the real file. Files dropped on its Recycle Bin go to Windows' Recycle Bin, and Empty Recycle Bin deletes what's in there for good. Unless Updates is Off, it contacts GitHub about once a day to look for a new version. Installing one, which only happens when you press Update or have chosen Install Automatically, replaces StormDock.exe and keeps the previous one beside it.
+On your PC it writes its settings, saved setups, imported icons and backups to the folders above, plus a second backup folder if you choose one. A backup folder of your own choice is noted in the registry. Start With Windows adds one startup entry for your account, and Always Visible keeps a strip of the screen free while it runs. Window skins, if you turn them on, load a small file from StormDock's settings folder into other running programs. Fences, if you turn them on, hide Windows' own desktop icons while StormDock runs. Moving, copying, renaming or deleting a file in a fence does the same to the real file. Files dropped on its Recycle Bin go to Windows' Recycle Bin, and Empty Recycle Bin deletes what's in there for good. Unless Updates is Off, it contacts GitHub about once a day to look for a new version. Installing one, which only happens when you press Update or have chosen Install Automatically, replaces StormDock.exe and keeps the previous one beside it.
 
 ## Licence
 

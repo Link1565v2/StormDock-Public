@@ -3,6 +3,7 @@
 #include "common.h"
 #include <set>
 
+enum { WM_UI_RUN = WM_APP + 61 };         // something a background thread has finished, to be done on the window's own
 namespace C { const UINT32 bg = 0x161615, side = 0x1C1A16, panel = 0x1F1F1D, raised = 0x2A2A27, line = 0x34342F, text = 0xECEBE6, muted = 0x9B9A93, bad = 0xF2827A, OWN = 0xE5A00D; static UINT32 accent = OWN, ink = 0x1A1400, logo = OWN; }
 
 // The same rules as StormAmp's: the colour is made lighter until it stands out from the background, with white on it, or black on light ones.
@@ -22,13 +23,14 @@ struct Win {
     void redraw() { if (h) InvalidateRect(h, 0, FALSE); }
 
     void open(const wchar_t* title, float w, float ht, HWND owner, bool sizable = false) {
-        static bool reg = false; if (!reg) { WNDCLASSEX c{ sizeof c }; c.hInstance = hInst; c.lpszClassName = L"StormDockUi"; c.lpfnWndProc = proc; c.hCursor = LoadCursor(0, IDC_ARROW); c.style = CS_DBLCLKS; c.hIcon = LoadIcon(hInst, MAKEINTRESOURCE(1)); c.hIconSm = (HICON)LoadImage(hInst, MAKEINTRESOURCE(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0); RegisterClassEx(&c); reg = true; }
+        static bool reg = false; if (!reg) { WNDCLASSEX c{ sizeof c }; c.hInstance = hInst; c.lpszClassName = L"StormDockUi"; c.lpfnWndProc = proc; c.hCursor = LoadCursor(0, IDC_ARROW); c.style = CS_DBLCLKS; c.hIcon = LoadIcon(hInst, MAKEINTRESOURCE(3)); c.hIconSm = (HICON)LoadImage(hInst, MAKEINTRESOURCE(3), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0); RegisterClassEx(&c); reg = true; }
         POINT p; GetCursorPos(&p); if (owner) { RECT r; GetWindowRect(owner, &r); p = { (r.left + r.right) / 2, (r.top + r.bottom) / 2 }; } MONITORINFO m{ sizeof m }; GetMonitorInfo(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &m);
         DWORD st = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | (sizable ? WS_THICKFRAME | WS_MAXIMIZEBOX : 0); h = CreateWindowEx(0, L"StormDockUi", title, st, m.rcWork.left, m.rcWork.top, 100, 100, owner, 0, hInst, this);
         k = GetDpiForWindow(h) / 96.f; RECT r{ 0, 0, (LONG)(w * k), (LONG)(ht * k) }; AdjustWindowRectExForDpi(&r, st, FALSE, 0, GetDpiForWindow(h)); int cx = std::min(r.right - r.left, m.rcWork.right - m.rcWork.left), cy = std::min(r.bottom - r.top, m.rcWork.bottom - m.rcWork.top);
-        SetWindowPos(h, 0, (m.rcWork.left + m.rcWork.right - cx) / 2, (m.rcWork.top + m.rcWork.bottom - cy) / 2, cx, cy, SWP_NOZORDER); BOOL on = TRUE; DwmSetWindowAttribute(h, 20, &on, sizeof on); COLORREF cap = RGB(0x1C, 0x1A, 0x16); DwmSetWindowAttribute(h, 35, &cap, sizeof cap); if (owner) EnableWindow(owner, FALSE);
+        SetWindowPos(h, 0, (m.rcWork.left + m.rcWork.right - cx) / 2, (m.rcWork.top + m.rcWork.bottom - cy) / 2, cx, cy, SWP_NOZORDER); BOOL on = TRUE; DwmSetWindowAttribute(h, 20, &on, sizeof on); COLORREF cap = RGB(0x1C, 0x1A, 0x16); DwmSetWindowAttribute(h, 35, &cap, sizeof cap); taskbarIcon(h); if (owner) EnableWindow(owner, FALSE);
     }
     void show() { ShowWindow(h, SW_SHOW); SetForegroundWindow(h); }
+    std::vector<std::unique_ptr<std::function<void()>>> waiting;       // results that came while it was drawing
     bool drawing = false, missed = false;       // buttons act in the middle of drawing: closing waits for it to finish, and it never starts twice
     void close() { if (h) { if (drawing) PostMessage(h, WM_CLOSE, 0, 0); else SendMessage(h, WM_CLOSE, 0, 0); } }
 
@@ -44,6 +46,7 @@ struct Win {
             pressed = released = dbl = false; wheel = 0; key = 0; if (!again || !t) break;
         }
         if (focus >= count) focus = count - 1; EndPaint(h, &ps); if (missed) { missed = false; redraw(); }
+        while (!waiting.empty() && h) { auto v = std::move(waiting); waiting.clear(); for (auto& f : v) if (h) (*f)(); }
     }
 
     // ---- pieces ----
@@ -82,7 +85,7 @@ struct Win {
 
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Win* s = (Win*)GetWindowLongPtr(h, GWLP_USERDATA); if (m == WM_NCCREATE) { s = (Win*)((CREATESTRUCT*)l)->lpCreateParams; s->h = h; SetWindowLongPtr(h, GWLP_USERDATA, (LONG_PTR)s); } if (!s) return DefWindowProc(h, m, w, l);
-        bool done = false; LRESULT q = s->extra(m, w, l, done); if (done) return q;
+        if (m == WM_UI_RUN) { std::unique_ptr<std::function<void()>> f((std::function<void()>*)l); if (s->drawing) s->waiting.push_back(std::move(f)); else (*f)(); return 0; } bool done = false; LRESULT q = s->extra(m, w, l, done); if (done) return q;
         switch (m) {
         case WM_PAINT: s->paint(); return 0; case WM_ERASEBKGND: return 1; case WM_SIZE: s->redraw(); return 0;
         case WM_MOUSEMOVE: { TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, h, 0 }; TrackMouseEvent(&t); s->mx = GET_X_LPARAM(l) / s->k; s->my = GET_Y_LPARAM(l) / s->k; s->redraw(); return 0; }
@@ -94,7 +97,8 @@ struct Win {
         case WM_KEYDOWN: if (w == VK_ESCAPE) { s->close(); return 0; } if (w == VK_TAB) { int n = std::max(1, s->count); s->focus = (s->focus + (GetKeyState(VK_SHIFT) & 0x8000 ? n - 1 : 1) + (s->focus < 0 ? 0 : 0)) % n; if (s->focus < 0) s->focus = 0; s->showFocus = true; } else s->key = (int)w; s->redraw(); UpdateWindow(h); return 0;
         case WM_DPICHANGED: { RECT* r = (RECT*)l; SetWindowPos(h, 0, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); s->redraw(); return 0; }
         case WM_CLOSE: { HWND o = GetWindow(h, GW_OWNER); if (o) { EnableWindow(o, TRUE); SetForegroundWindow(o); } DestroyWindow(h); return 0; }
-        case WM_NCDESTROY: SetWindowLongPtr(h, GWLP_USERDATA, 0); s->h = 0; s->t.Reset(); s->b.Reset(); s->focus = s->active = -1; s->closed(); return 0;
+        case WM_DESTROY: taskbarApart(h, false); break;
+        case WM_NCDESTROY: SetWindowLongPtr(h, GWLP_USERDATA, 0); s->h = 0; s->t.Reset(); s->b.Reset(); s->waiting.clear(); s->focus = s->active = -1; s->closed(); return 0;
         }
         return DefWindowProc(h, m, w, l);
     }
@@ -122,75 +126,7 @@ static void backupChoose(HWND h) {
 
 // ---- importing icons ----
 static Str cleanName(Str s) { for (auto& c : s) if (wcschr(L"\\/:*?\"<>|", c)) c = L'-'; while (!s.empty() && (s.back() == L' ' || s.back() == L'.')) s.pop_back(); return s; }
-static bool holdsFolders(const Str& d, std::vector<Str>& subs) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return false; do if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && f.cFileName[0] != L'.') subs.push_back(f.cFileName); while (FindNextFile(h, &f)); FindClose(h); return !subs.empty(); }
 static void looseFiles(const Str& d, std::vector<Str>& out) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) out.push_back(d + L"\\" + f.cFileName); while (FindNextFile(h, &f)); FindClose(h); }
-
-static bool importIconsAsk(HWND o, bool folder) {
-    auto v = folder ? pickFiles(o, L"Choose A Folder Of Icons", true, false) : pickFiles(o, L"Choose Icons Or .dll Files", false, true, L"Icons And Libraries\0*.ico;*.dll;*.exe;*.icl;*.mun;*.cpl;*.png;*.jpg;*.bmp;*.gif\0All Files\0*.*\0"); if (v.empty()) return false;
-    std::vector<Str> subs; if (folder && holdsFolders(v[0], subs)) {
-        int a = ask(o, L"Make One Set For Each Folder?", L"This folder has " + std::to_wstring(subs.size()) + L" folders inside it. StormDock can keep each as its own icon set, or put everything into one.", { L"One Set For Each Folder", L"One Big Set" }); if (a < 0) return false;
-        if (a == 0) { SetCursor(LoadCursor(0, IDC_WAIT)); int made = 0; for (auto& s : subs) { Str r = importIcons({ v[0] + L"\\" + s }, cleanName(s)); if (PathIsDirectory(iconSetDir(cleanName(s)).c_str())) made++; } std::vector<Str> loose; looseFiles(v[0], loose); if (!loose.empty()) { importIcons(loose, cleanName(PathFindFileName(v[0].c_str()))); made++; } SetCursor(LoadCursor(0, IDC_ARROW)); ask(o, L"Icons Imported", std::to_wstring(made) + L" icon sets are ready to use.", { L"OK" }); return true; }
-    }
-    Str base = folder ? v[0] : v[0].substr(0, v[0].rfind(L'\\')); Str name = cleanName(!folder && v.size() == 1 ? Str(PathFindFileName(v[0].c_str())) : Str(PathFindFileName(base.c_str()))); if (name.empty() || name.find(L'\\') != Str::npos) name = L"My Icons";
-    if (!askName(o, L"Name This Icon Set", L"Icons imported under a name you've already used are added to that set.", name)) return false; name = cleanName(name); if (name.empty()) return false;
-    SetCursor(LoadCursor(0, IDC_WAIT)); Str r = importIcons(v, name); SetCursor(LoadCursor(0, IDC_ARROW)); ask(o, L"Icons Imported", r, { L"OK" }); return true;
-}
-static void importIconsMenu(HWND o, std::function<void()> done) { HMENU m = CreatePopupMenu(); AppendMenu(m, 0, 1, L"Files (.ico, .dll, .exe, Pictures)…"); AppendMenu(m, 0, 2, L"A Whole Folder…"); POINT p; GetCursorPos(&p); int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, o, 0); DestroyMenu(m); if (c && importIconsAsk(o, c == 2)) done(); }
-
-// ---- icon picker ----
-static std::vector<Str> iconsIn(const Str& p) { std::vector<Str> specs; std::vector<Str> f; looseFiles(p, f); std::sort(f.begin(), f.end(), [](const Str& a, const Str& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; }); for (auto& x : f) if (isPicture(x)) specs.push_back(x); else if (isIconLibrary(x)) { int n = iconCount(x); for (int k = 0; k < n; k++) specs.push_back(x + L"," + std::to_wstring(k)); } return specs; }
-struct Picker : Win {
-    struct Src { Str name, path; int kind; }; std::vector<Src> src; int cur = -1, sel = -1; float scroll = 0, sideScroll = 0; std::vector<Str> specs; std::map<int, ComPtr<ID2D1Bitmap>> pics; std::map<int, bool> bad; Str current, note; std::function<void(const Str&)> done; bool browsing = false; std::function<void()> imported;      // browsing: opened from the Icons page, to look round and put pictures on the dock
-    void useOn(const Str& s) {
-        HMENU m = CreatePopupMenu(); std::vector<std::pair<UINT, bool>> to; auto add = [&](const Item& i, Str n, bool full) { Str e; for (auto c : n) { e += c; if (c == L'&') e += c; } to.push_back({ i.id, full }); AppendMenu(m, 0, to.size(), e.c_str()); };
-        for (auto& i : cfg.items) { Str n = i.title.empty() ? Str(PathFindFileName(i.target.c_str())) : i.title; if (i.type == IT_SHORTCUT) add(i, n.empty() ? L"Unnamed" : n, false); else if (i.type == IT_BIN) { add(i, L"Recycle Bin (Empty)", false); add(i, L"Recycle Bin (Full)", true); } }
-        if (to.empty()) { DestroyMenu(m); note = L"There's nothing on the dock to put it on yet."; again = true; return; } POINT p; GetCursorPos(&p); wchar_t name[200] = L""; int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, h, 0); if (c) GetMenuString(m, c, name, 200, MF_BYCOMMAND); DestroyMenu(m); again = true; if (!c) return;
-        for (auto& i : cfg.items) if (i.id == to[c - 1].first) { rememberForUndo(); (to[c - 1].second ? i.iconFull : i.icon) = s; changed(); dockReloadIcons(); Str n; for (wchar_t* q = name; *q; q++) { n += *q; if (*q == L'&' && q[1] == L'&') q++; } note = n + L" now has this icon."; break; }
-    }
-    void load(int i) {
-        cur = i; sel = -1; scroll = 0; specs.clear(); pics.clear(); bad.clear(); if (i < 0) return; const Str& p = src[i].path;
-        if (src[i].kind == 0) { int n = iconCount(p); for (int k = 0; k < n; k++) specs.push_back(p + L"," + std::to_wstring(k)); }
-        else specs = iconsIn(p);
-        for (size_t k = 0; k < specs.size(); k++) if (!_wcsicmp(specs[k].c_str(), current.c_str())) sel = (int)k;
-    }
-    void sources() {
-        src.clear(); for (auto& s : iconSets()) src.push_back({ s, iconSetDir(s), 1 }); wchar_t sd[MAX_PATH]; GetSystemDirectory(sd, MAX_PATH);
-        for (auto n : { L"ddores", L"wmploc", L"setupapi", L"accessibilitycpl", L"mmcndmgr", L"netshell", L"compstui", L"pifmgr", L"moricons", L"imageres", L"shell32" }) { Str p = Str(sd) + L"\\" + n + L".dll"; if (iconCount(p) > 0) src.push_back({ Str(n) + L".dll", p, 0 }); }
-    }
-    void draw() override {
-        const float SW = 210, foot = 60; t->FillRectangle(R(0, 0, SW, H), c(C::side)); float y = 12 - sideScroll, listH = H - foot - 44; int sets = (int)iconSets().size();
-        t->PushAxisAlignedClip(R(0, 0, SW, listH), D2D1_ANTIALIAS_MODE_ALIASED); int go = -1;
-        for (int i = 0; i < (int)src.size(); i++) {
-            if (i == 0 && sets) { say(L"Your Icon Sets", R(16, y, SW - 20, 22), C::muted, f12.Get()); y += 24; } if (i == sets) { if (sets) y += 8; say(L"In Windows", R(16, y, SW - 20, 22), C::muted, f12.Get()); y += 24; }
-            auto r = R(8, y, SW - 16, 28); if (y > -28 && y < listH) { bool g = hit(r) && my < listH; if (i == cur) box(r, C::accent, 6); else if (in(r) && my < listH) box(r, 0xFFFFFF, 6, .06f); say(src[i].name, R(18, y, SW - 36, 28), i == cur ? C::ink : C::text, i == cur ? f13b.Get() : 0); if (g) go = i; } y += 30;
-        }
-        t->PopAxisAlignedClip(); float sideMax = std::max(0.f, y + sideScroll - listH); if (wheel && mx < SW) sideScroll = std::min(sideMax, std::max(0.f, sideScroll - wheel * .6f)), again = true; if (go >= 0) load(go);
-        if (button(L"Import Icons…", R(12, listH + 6, SW - 24, 32))) { importIconsMenu(h, [this] { Str was = cur >= 0 ? src[cur].path : L""; sources(); if (imported) imported(); int n = -1; for (int i = 0; i < (int)src.size(); i++) if (src[i].path == was) n = i; load(n < 0 && !src.empty() ? 0 : n); }); again = true; }
-        const float cell = 68, X = SW + 12, gw = W - X - 14; int cols = std::max(1, (int)(gw / cell)); float vh = H - foot; int rows = ((int)specs.size() + cols - 1) / cols; float mxs = std::max(0.f, rows * cell + 20 - vh); if (wheel && mx >= SW) scroll -= wheel * .9f; 
-        if (key == VK_NEXT) scroll += vh; if (key == VK_PRIOR) scroll -= vh; scroll = std::min(mxs, std::max(0.f, scroll)); if (specs.empty()) say(cur < 0 ? L"Choose a set on the left." : L"No icons here.", R(X, 40, gw, 24), C::muted, 0, 1);
-        t->PushAxisAlignedClip(R(SW, 0, W - SW, vh), D2D1_ANTIALIAS_MODE_ALIASED); LARGE_INTEGER a, n, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); bool more = false; int hv = -1; Str pick;
-        for (int i = (int)(scroll / cell) * cols; i < (int)specs.size(); i++) {
-            float x = X + (i % cols) * cell, yy = 10 + (i / cols) * cell - scroll; if (yy > vh) break; auto r = R(x + 2, yy + 2, cell - 4, cell - 4); bool over = in(r) && my < vh; if (pressed && over) { sel = i; note.clear(); if (dbl) pick = specs[i]; } if (i == sel) { box(r, C::accent, 8, .25f); frame(r, C::accent, 8, 1.5f); } else if (over) { box(r, 0xFFFFFF, 8, .07f); hv = i; }
-            auto p = pics.find(i); if (p == pics.end() && !bad[i]) { QueryPerformanceCounter(&n); if ((n.QuadPart - a.QuadPart) * 1000 / f.QuadPart > 25) { more = true; continue; } Pix q; int z = (int)(44 * k); ComPtr<ID2D1Bitmap> m; if (loadIconFile(specs[i], z, q)) t->CreateBitmap(D2D1::SizeU(q.w, q.h), q.px.data(), q.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &m); if (m) p = pics.emplace(i, m).first; else bad[i] = true; }
-            if (p != pics.end()) t->DrawBitmap(p->second.Get(), R(x + 12, yy + 12, 44, 44)); else if (bad[i]) say(L"?", r, C::muted, f20.Get(), 1);
-        }
-        t->PopAxisAlignedClip(); if (more) redraw(); if (mxs > 0) { float th = std::max(30.f, vh * vh / (rows * cell + 20)); box(R(W - 9, scroll / mxs * (vh - th), 5, th), 0x5A5A53, 3); }
-        t->FillRectangle(R(SW, H - foot, W - SW, foot), c(C::side)); int nm = hv >= 0 ? hv : sel; if (!note.empty()) say(note, R(X, H - foot, W - X - 390, foot)); else if (nm >= 0) say(PathFindFileName(specs[nm].c_str()), R(X, H - foot, W - X - 390, foot), C::muted); 
-        bool browse = button(L"Browse…", R(W - 366, H - 46, 100, 32)), cancel = button(browsing ? L"Close" : L"Cancel", R(W - 258, H - 46, 100, 32)), ok = button(browsing ? L"Put On Dock\u2026" : L"Use This Icon", R(W - 150, H - 46, 136, 32), false, true);
-        if (browse) { auto v = pickFiles(h, L"Choose An Icon, Picture Or .dll File", false, false, L"Icons And Libraries\0*.ico;*.dll;*.exe;*.icl;*.mun;*.cpl;*.png;*.jpg;*.bmp;*.gif\0All Files\0*.*\0"); if (!v.empty()) { if (isPicture(v[0])) pick = v[0]; else if (iconCount(v[0])) { src.push_back({ PathFindFileName(v[0].c_str()), v[0], 0 }); load((int)src.size() - 1); again = true; } else ask(h, L"No Icons In That File", L"Choose a .dll, .exe or .ico file that holds icons.", { L"OK" }); } }
-        if (browsing && nm < 0 && note.empty() && !specs.empty()) say(L"Click an icon, then Put On Dock.", R(X, H - foot, W - X - 390, foot), C::muted); if (cancel) { close(); return; } if (ok && sel >= 0) pick = specs[sel]; if (!pick.empty() && browsing) { useOn(pick); return; } if (!pick.empty()) { auto d = done; close(); d(pick); }
-    }
-    void closed() override { pics.clear(); specs.clear(); done = nullptr; imported = nullptr; browsing = false; note.clear(); }
-};
-static Picker picker;
-void openPicker(HWND owner, const Str& cur, std::function<void(const Str&)> done) {
-    if (picker.h) { SetForegroundWindow(picker.h); return; } picker.done = done; picker.current = cur; picker.sources(); picker.open(L"Choose An Icon", 960, 620, owner, true); int n = 0;
-    for (int i = 0; i < (int)picker.src.size(); i++) if (!cur.empty() && StrStrI(cur.c_str(), picker.src[i].path.c_str())) n = i; else if (cur.empty() && !cfg.iconStyle.empty() && picker.src[i].name == cfg.iconStyle) n = i; picker.load(n); picker.show();
-}
-
-static void browseSet(HWND owner, const Str& name, std::function<void()> imported) {
-    if (picker.h) { SetForegroundWindow(picker.h); return; } picker.browsing = true; picker.imported = imported; picker.current.clear(); picker.sources(); picker.open(L"Icon Sets", 960, 620, owner, true); int n = 0; for (int i = 0; i < (int)picker.src.size(); i++) if (picker.src[i].kind == 1 && picker.src[i].name == name) n = i; picker.sideScroll = std::max(0.f, n * 30.f - 200); picker.load(n); picker.show();
-}
 
 // ---- windows with text boxes ----
 struct Boxes : Win {
@@ -208,12 +144,73 @@ struct NameBox : Boxes {
     void draw() override { say(prompt, R(20, 16, W - 40, 40), C::muted, 0, 0, true); put(0, 20, 60, W - 40); if (!err.empty()) say(err, R(20, 98, W - 40, 22), C::bad, f12.Get()); bool a = button(L"Cancel", R(W - 236, H - 48, 100, 32)), b2 = button(L"OK", R(W - 128, H - 48, 108, 32), false, true); if (a) close(); else if (b2) okKey(); }
 };
 bool askName(HWND owner, const Str& title, const Str& prompt, Str& v, std::function<Str(const Str&)> wrong) {
-    NameBox n; n.prompt = prompt; n.wrong = wrong; n.open(title.c_str(), 440, wrong ? 176.f : 158.f, owner); n.add(v); n.show(); SetFocus(n.ed[0]); SendMessage(n.ed[0], EM_SETSEL, 0, -1); MSG m;
+    NameBox n; n.prompt = prompt; n.wrong = wrong; n.open(title.c_str(), 440, wrong ? 176.f : 158.f, owner); n.add(v); n.show(); UpdateWindow(n.h); SetFocus(n.ed[0]); SendMessage(n.ed[0], EM_SETSEL, 0, 0); SendMessage(n.ed[0], EM_SETSEL, 0, -1); MSG m;      // drawing gives the box its real width; only then can the text sit right in it
     while (n.h && GetMessage(&m, 0, 0, 0)) { if (m.hwnd == n.h || IsChild(n.h, m.hwnd)) { if (m.message == WM_KEYDOWN && m.wParam == VK_RETURN) { n.okKey(); continue; } if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE) { n.close(); continue; } } TranslateMessage(&m); DispatchMessage(&m); }
-    if (n.ok) v = n.out; return n.ok;
+    if (n.h) { n.close(); PostQuitMessage(0); } if (n.ok) v = n.out; return n.ok;       // StormDock was told to close while this was open: pass that on, or it never would
 }
 
 #include "setupsui.h"
+#include "skinsui.h"
+#include "iconsui.h"
+
+// ---- icon picker ----
+static std::vector<Str> iconsIn(const Str& p) { std::vector<Str> specs; std::vector<Str> f; looseFiles(p, f); std::sort(f.begin(), f.end(), [](const Str& a, const Str& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; }); for (auto& x : f) if (isPicture(x)) specs.push_back(x); else if (isIconLibrary(x)) { int n = iconCount(x); for (int k = 0; k < n; k++) specs.push_back(x + L"," + std::to_wstring(k)); } return specs; }
+struct Picker : Win {
+    struct Src { Str name, path; int kind; Str group, label; bool loose = false, own = false; }; std::vector<Src> src; int cur = -1, sel = -1; float scroll = 0, sideScroll = 0; std::vector<Str> specs; std::map<Str, ComPtr<ID2D1Bitmap>> pics; PicLoader loader; bool looking = false, listing = false; UINT ticket = 0; Str current, note; std::function<void(const Str&)> done; bool browsing = false; std::function<void()> imported;      // browsing: opened from the Icons page, to look round and put pictures on the dock
+    void useOn(const Str& s) {
+        HMENU m = CreatePopupMenu(); std::vector<std::pair<UINT, bool>> to; auto add = [&](const Item& i, Str n, bool full) { Str e; for (auto c : n) { e += c; if (c == L'&') e += c; } to.push_back({ i.id, full }); AppendMenu(m, 0, to.size(), e.c_str()); };
+        for (auto& i : cfg.items) { Str n = i.title.empty() ? Str(PathFindFileName(i.target.c_str())) : i.title; if (i.type == IT_SHORTCUT) add(i, n.empty() ? L"Unnamed" : n, false); else if (i.type == IT_BIN) { add(i, L"Recycle Bin (Empty)", false); add(i, L"Recycle Bin (Full)", true); } }
+        if (to.empty()) { DestroyMenu(m); note = L"There's nothing on the dock to put it on yet."; again = true; return; } POINT p; GetCursorPos(&p); wchar_t name[200] = L""; int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, h, 0); if (c) GetMenuString(m, c, name, 200, MF_BYCOMMAND); DestroyMenu(m); again = true; if (!c) return;
+        for (auto& i : cfg.items) if (i.id == to[c - 1].first) { rememberForUndo(); (to[c - 1].second ? i.iconFull : i.icon) = s; changed(); dockReloadIcons(); Str n; for (wchar_t* q = name; *q; q++) { n += *q; if (*q == L'&' && q[1] == L'&') q++; } note = n + L" now has this icon."; break; }
+    }
+    void load(int i) {
+        cur = i; sel = -1; scroll = 0; specs.clear(); pics.clear(); listing = false; UINT n = ++ticket; if (i < 0) return; int z = (int)(44 * k); listing = true;
+        loader.begin(h, [z](PicLoader::Got& g) { loadIconFile(g.key, z, g.p); }, [this](PicLoader::Got& g) { ComPtr<ID2D1Bitmap> m; if (g.p.w && t) t->CreateBitmap(D2D1::SizeU(g.p.w, g.p.h), g.p.px.data(), g.p.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &m); if (pics.size() > 3000) pics.clear(); pics[g.key] = m; redraw(); });
+        Str p = src[i].path; int kind = src[i].kind; later(h, [this, p, kind, n] { auto v = std::make_shared<std::vector<Str>>(); if (kind == 0) { int c = iconCount(p); for (int k = 0; k < c; k++) v->push_back(p + L"," + std::to_wstring(k)); } else *v = iconsIn(p); return std::function<void()>([this, v, n] {
+            if (n != ticket) return; listing = false; specs.swap(*v); for (size_t k = 0; k < specs.size(); k++) if (!_wcsicmp(specs[k].c_str(), current.c_str())) { sel = (int)k; int cols = std::max(1, (int)((W - 236) / 68)); scroll = std::max(0.f, (k / cols) * 68.f - 200); } redraw(); }); });
+    }
+    void sources(const Str& want) {         // want: the set to open, or "" for the one the current icon is in
+        looking = true; later(h, [this, want] {
+            auto v = std::make_shared<std::vector<Src>>(); for (auto& r : iconSetRows()) v->push_back({ r.name, iconSetDir(r.name), 1, r.group, r.label, r.loose }); wchar_t sd[MAX_PATH]; GetSystemDirectory(sd, MAX_PATH);
+            for (auto n : { L"ddores", L"wmploc", L"setupapi", L"accessibilitycpl", L"mmcndmgr", L"netshell", L"compstui", L"pifmgr", L"moricons", L"imageres", L"shell32" }) { Str p = Str(sd) + L"\\" + n + L".dll"; if (iconCount(p) > 0) v->push_back({ Str(n) + L".dll", p, 0 }); }
+            return std::function<void()>([this, v, want] {
+                looking = false; if (cur >= 0 && cur < (int)src.size() && src[cur].own) { Src mine = src[cur]; src.swap(*v); src.push_back(mine); cur = (int)src.size() - 1; redraw(); return; }      // a file was opened with Browse meanwhile: stay on it
+                src.swap(*v); int n = 0; for (int i = 0; i < (int)src.size(); i++) if (!want.empty() ? src[i].kind == 1 && src[i].name == want : !current.empty() ? StrStrI(current.c_str(), (src[i].path + (src[i].kind ? L"\\" : L"")).c_str()) != 0 : !cfg.iconStyle.empty() && src[i].name == cfg.iconStyle) n = i;
+                sideScroll = std::max(0.f, n * 30.f - 200); load(src.empty() ? -1 : n); redraw(); });
+        });
+    }
+    void draw() override {
+        const float SW = 210, foot = 60; t->FillRectangle(R(0, 0, SW, H), c(C::side)); float y = 12 - sideScroll, listH = H - foot - 44;
+        t->PushAxisAlignedClip(R(0, 0, SW, listH), D2D1_ANTIALIAS_MODE_ALIASED); int go = -1;
+        for (int i = 0; i < (int)src.size(); i++) {
+            const Src& e = src[i]; bool in_ = !e.group.empty(); if (!i || e.kind != src[i - 1].kind || _wcsicmp(e.group.c_str(), src[i - 1].group.c_str())) { if (i) y += 8; say(!e.kind ? Str(L"In Windows") : in_ ? e.group : Str(L"Your Icon Sets"), R(16, y, SW - 24, 22), in_ ? C::accent : C::muted, in_ ? f13b.Get() : f12.Get()); y += 24; }
+            auto r = R(8, y, SW - 16, 28); if (y > -28 && y < listH) { bool g = hit(r) && my < listH; if (i == cur) box(r, C::accent, 6); else if (in(r) && my < listH) box(r, 0xFFFFFF, 6, .06f); say(e.loose ? Str(L"Main Folder") : e.kind ? e.label : e.name, R(in_ ? 28.f : 18.f, y, SW - (in_ ? 46.f : 36.f), 28), i == cur ? C::ink : C::text, i == cur ? f13b.Get() : 0); if (g) go = i; } y += 30;
+        }
+        t->PopAxisAlignedClip(); float sideMax = std::max(0.f, y + sideScroll - listH); if (wheel && mx < SW) sideScroll = std::min(sideMax, std::max(0.f, sideScroll - wheel * .6f)), again = true; if (go >= 0) load(go);
+        if (button(L"Import Icons…", R(12, listH + 6, SW - 24, 32))) { importIconsMenu(h, [this](const Str& show) { Str was = !show.empty() ? show : cur >= 0 && src[cur].kind ? src[cur].name : L""; if (cur >= 0) src[cur].own = false; sources(was); if (imported) imported(); }); again = true; }
+        const float cell = 68, X = SW + 12, gw = W - X - 14; int cols = std::max(1, (int)(gw / cell)); float vh = H - foot; int rows = ((int)specs.size() + cols - 1) / cols; float mxs = std::max(0.f, rows * cell + 20 - vh); if (wheel && mx >= SW) scroll -= wheel * .9f; 
+        if (key == VK_NEXT) scroll += vh; if (key == VK_PRIOR) scroll -= vh; if (key == VK_HOME) scroll = 0; if (key == VK_END) scroll = mxs; scroll = std::min(mxs, std::max(0.f, scroll)); if (specs.empty()) say(looking || listing ? L"Looking\u2026" : cur < 0 ? L"Choose a set on the left." : L"No icons here.", R(X, 40, gw, 24), C::muted, 0, 1);
+        t->PushAxisAlignedClip(R(SW, 0, W - SW, vh), D2D1_ANTIALIAS_MODE_ALIASED); int hv = -1; Str pick; std::vector<Str> need;
+        for (int i = (int)(scroll / cell) * cols; i < (int)specs.size(); i++) {
+            float x = X + (i % cols) * cell, yy = 10 + (i / cols) * cell - scroll; if (yy > vh) break; auto r = R(x + 2, yy + 2, cell - 4, cell - 4); bool over = in(r) && my < vh; if (pressed && over) { sel = i; note.clear(); if (dbl) pick = specs[i]; } if (i == sel) { box(r, C::accent, 8, .25f); frame(r, C::accent, 8, 1.5f); } else if (over) { box(r, 0xFFFFFF, 8, .07f); hv = i; }
+            auto p = pics.find(specs[i]); if (p == pics.end()) { need.push_back(specs[i]); box(R(x + 20, yy + 20, 28, 28), 0xFFFFFF, 6, .04f); } else if (p->second) t->DrawBitmap(p->second.Get(), R(x + 12, yy + 12, 44, 44)); else say(L"?", r, C::muted, f20.Get(), 1);
+        }
+        loader.need(need); t->PopAxisAlignedClip(); if (mxs > 0) { float th = std::max(30.f, vh * vh / (rows * cell + 20)); box(R(W - 9, scroll / mxs * (vh - th), 5, th), 0x5A5A53, 3); }
+        t->FillRectangle(R(SW, H - foot, W - SW, foot), c(C::side)); int nm = hv >= 0 ? hv : sel; if (!note.empty()) say(note, R(X, H - foot, W - X - 390, foot)); else if (nm >= 0) say(PathFindFileName(specs[nm].c_str()), R(X, H - foot, W - X - 390, foot), C::muted); 
+        bool browse = button(L"Browse…", R(W - 366, H - 46, 100, 32)), cancel = button(browsing ? L"Close" : L"Cancel", R(W - 258, H - 46, 100, 32)), ok = button(browsing ? L"Put On Dock\u2026" : L"Use This Icon", R(W - 150, H - 46, 136, 32), false, true);
+        if (browse) { auto v = pickFiles(h, L"Choose An Icon, Picture Or .dll File", false, false, L"Icons And Libraries\0*.ico;*.dll;*.exe;*.icl;*.mun;*.cpl;*.png;*.jpg;*.bmp;*.gif\0All Files\0*.*\0"); if (!v.empty()) { if (isPicture(v[0])) pick = v[0]; else if (iconCount(v[0])) { src.push_back({ PathFindFileName(v[0].c_str()), v[0], 0, L"", L"", false, true }); load((int)src.size() - 1); again = true; } else ask(h, L"No Icons In That File", L"Choose a .dll, .exe or .ico file that holds icons.", { L"OK" }); } }
+        if (browsing && nm < 0 && note.empty() && !specs.empty()) say(L"Click an icon, then Put On Dock.", R(X, H - foot, W - X - 390, foot), C::muted); if (cancel) { close(); return; } if (ok && sel >= 0) pick = specs[sel]; if (!pick.empty() && browsing) { useOn(pick); return; } if (!pick.empty()) { auto d = done; close(); d(pick); }
+    }
+    void closed() override { loader.end(); ticket++; src.clear(); cur = -1; pics.clear(); specs.clear(); done = nullptr; imported = nullptr; browsing = false; note.clear(); }
+};
+static Picker picker;
+void openPicker(HWND owner, const Str& cur, std::function<void(const Str&)> done) {
+    if (picker.h) { SetForegroundWindow(picker.h); return; } picker.done = done; picker.current = cur; picker.open(L"Choose An Icon", 960, 620, owner, true); picker.sources(L""); picker.show();
+}
+
+static void browseSet(HWND owner, const Str& name, std::function<void()> imported) {
+    if (picker.h) { SetForegroundWindow(picker.h); return; } picker.browsing = true; picker.imported = imported; picker.current.clear(); picker.open(L"Icon Sets", 960, 620, owner, true); picker.sources(name); picker.show();
+}
 
 struct Editor : Boxes {
     Item it; Pix pic, pic2; bool isNew = false; Str err;
@@ -245,19 +242,30 @@ void openEditor(UINT id) {
 
 // ---- settings ----
 struct Settings : Win {
-    int page = 0; std::vector<Backup> list; std::vector<SavedSetup> setups; Str setupTold, lastTheme[2]; std::vector<Str> sets; float scroll = 0; bool startup = false, held = false;
-    void load() { if (page == 8) setups = setupList(setupTold); list = listBackups(60); sets = iconSets(); peeks.clear(); winPeeks.clear(); startup = startsWithWindows(); }
+    int page = 0; std::vector<Backup> list; std::vector<SavedSetup> setups; Str setupTold, lastTheme[2]; std::vector<Str> sets; std::vector<SetRow> rows; bool setsRead = false; UINT setsTicket = 0; PicLoader loader; std::vector<Str> need; float scroll = 0; bool startup = false;
+    void load() { if (page == 8) setups = setupList(setupTold); if (page == 9) { skins = skinsAll(); apps = skinApps(); } list = listBackups(60); startup = startsWithWindows(); if (h) iconsLoad(); }
+    void iconsLoad() {          // which sets there are, and their pictures, off to one side
+        UINT n = ++setsTicket; later(h, [this, n] { auto v = std::make_shared<std::vector<SetRow>>(iconSetRows()); return std::function<void()>([this, v, n] { if (n != setsTicket) return; rows = *v; sets.clear(); for (auto& r : rows) sets.push_back(r.name); setsRead = true; peeks.clear(); winPeeks.clear(); int z = (int)(32 * k);
+            loader.begin(h, [z](PicLoader::Got& g) {
+                if (g.key[0] == L'#') { size_t c = g.key.find(L'|'); int im = _wtoi(g.key.c_str() + 1); for (int i = 0; i < windowsIconCount; i++) if (windowsIcons[i].im == im) g.n = windowsIcon(windowsIcons[i], g.key.substr(c + 1), z, g.p); return; }
+                auto v = iconsIn(iconSetDir(g.key)); g.n = (int)v.size(); bool ok = false; if (iconSetIsStyle(g.key)) { Item i; i.type = IT_BIN; bool miss; ok = loadItemPix(i, g.key, true, z, g.p, miss); } for (size_t i = 0; !ok && i < v.size() && i < 5; i++) ok = loadIconFile(v[i], z, g.p);
+            }, [this](PicLoader::Got& g) {
+                ComPtr<ID2D1Bitmap> m; if (g.p.w && t) t->CreateBitmap(D2D1::SizeU(g.p.w, g.p.h), g.p.px.data(), g.p.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &m);
+                if (g.key[0] != L'#') { peeks[g.key] = { m, g.n }; redraw(); return; } if (g.key.substr(g.key.find(L'|') + 1) == winLook) winPeeks[_wtoi(g.key.c_str() + 1)] = { m, g.n }; redraw();
+            }); redraw(); }); });
+    }
+
     int forWhat = 0, glassFor = 0, fenceTab = 0;       // themes: both, the dock, fences; glass: the dock, fences
     void live(int r) { if (r == 2) commit(); else if (r == 1) { dockLayout(); fencesApply(); } }
     void draw() override {
-        const float SW = 170; t->FillRectangle(R(0, 0, SW, H), c(C::side)); static Pix plain, logo; static UINT32 is = 0; if (!plain.w) { wchar_t me[MAX_PATH]; GetModuleFileName(0, me, MAX_PATH); loadIconFile(Str(me) + L",0", 96, plain); }
+        const float SW = 170; t->FillRectangle(R(0, 0, SW, H), c(C::side)); static Pix plain, logo; static UINT32 is = 0; if (!plain.w) { wchar_t me[MAX_PATH]; GetModuleFileName(0, me, MAX_PATH); loadIconFile(Str(me) + L",-3", 96, plain); }
         if (is != C::logo) {                            // the bolt is the only coloured part, so how coloured a dot is says how much of it is bolt
             is = C::logo; logo = plain; if (is != C::OWN) for (auto& q : logo.px) { double f = std::min(1., std::max(0., ((int)(q >> 16 & 255) - (int)(q & 255) - 8) / 208.)); if (f <= 0) continue; UINT32 o = q & 0xFF000000; for (int z = 0; z < 24; z += 8) o |= (UINT32)std::min((double)(q >> 24), std::max(0., (double)(q >> z & 255) + f * ((int)(is >> z & 255) - (int)(C::OWN >> z & 255)))) << z; q = o; }
         } pix(logo, 16, 16, 40); say(L"StormDock", R(66, 16, 100, 40), C::text, f13b.Get());
-        static const struct { const wchar_t* n; int id; } pg[] = { { L"Dock", 0 },{ L"Themes", 7 },{ L"Glass", 1 },{ L"Appearance", 4 },{ L"Icons", 2 },{ L"Fences", 6 },{ L"Saved Setups", 8 },{ L"Backups", 3 },{ L"Updates", 5 } }; for (int i = 0; i < 9; i++) { bool on = pg[i].id == page; auto r = R(10, 74 + i * 38.f, SW - 20, 34); bool g = hit(r); if (on) box(r, C::accent); else if (in(r)) box(r, 0xFFFFFF, 6, .06f); say(pg[i].n, R(22, 74 + i * 38.f, SW - 40, 34), on ? C::ink : C::text, on ? f13b.Get() : 0); if (g) { page = pg[i].id; scroll = 0; load(); } }
+        static const struct { const wchar_t* n; int id; } pg[] = { { L"Dock", 0 },{ L"Themes", 7 },{ L"Window Skins", 9 },{ L"Glass", 1 },{ L"Appearance", 4 },{ L"Icons", 2 },{ L"Fences", 6 },{ L"Saved Setups", 8 },{ L"Backups", 3 },{ L"Updates", 5 } }; for (int i = 0; i < 10; i++) { bool on = pg[i].id == page; auto r = R(10, 74 + i * 38.f, SW - 20, 34); bool g = hit(r); if (on) box(r, C::accent); else if (in(r)) box(r, 0xFFFFFF, 6, .06f); say(pg[i].n, R(22, 74 + i * 38.f, SW - 40, 34), on ? C::ink : C::text, on ? f13b.Get() : 0); if (g) { page = pg[i].id; scroll = 0; load(); } }
         bool imp = button(L"Import ObjectDock…", R(10, H - 84, SW - 20, 32)); if (button(L"Exit StormDock", R(10, H - 44, SW - 20, 32))) { PostMessage(hMain, WM_CLOSE, 0, 0); return; }
         float x = SW + 16, w = W - x - 16, y = 16, hw = (w - 16) / 2, x2 = x + hw + 16;
-        if (page == 0) dockPage(x, x2, y, w, hw); else if (page == 7) themePage(x, y, w); else if (page == 1) glassPage(x, x2, y, w, hw); else if (page == 4) lookPage(x, y, w); else if (page == 2) iconPage(x, y, w); else if (page == 5) updatePage(x, y, w); else if (page == 6) fencePage(x, x2, y, w, hw); else if (page == 8) setupPage(x, y, w); else backupPage(x, y, w);
+        if (page == 0) dockPage(x, x2, y, w, hw); else if (page == 7) themePage(x, y, w); else if (page == 1) glassPage(x, x2, y, w, hw); else if (page == 4) lookPage(x, y, w); else if (page == 2) iconPage(x, y, w); else if (page == 5) updatePage(x, y, w); else if (page == 6) fencePage(x, x2, y, w, hw); else if (page == 8) setupPage(x, y, w); else if (page == 9) skinPage(x, y, w); else backupPage(x, y, w);
         if (imp) { runImport(h, L""); load(); }
     }
     void dockPage(float x, float x2, float y, float w, float hw) {
@@ -334,54 +342,54 @@ struct Settings : Win {
     void removeTicked() {
         std::vector<Str> v(ticked.begin(), ticked.end()); int used = iconSetsInUse(v); bool style = ticked.count(cfg.iconStyle) > 0; Str n; for (size_t i = 0; i < v.size() && i < 8; i++) n += (i ? L", " : L"") + v[i]; if (v.size() > 8) n += L" and " + std::to_wstring(v.size() - 8) + L" more";
         Str m = n + L"\n\n" + (v.size() == 1 ? L"It goes" : L"They go") + L" to the Recycle Bin. These are StormDock's own copies, so the files they came from aren't touched."; if (style) m += L"\n\n" + cfg.iconStyle + L" is in use now for folders, drives and the Recycle Bin. They will change to Windows Default."; if (used) m += L"\n\n" + std::to_wstring(used) + (used == 1 ? L" icon you chose is a picture from here. It" : L" icons you chose are pictures from here. They") + L" will show the usual icon instead.";
-        again = true; if (ask(h, v.size() == 1 ? L"Remove This Icon Set?" : L"Remove These " + std::to_wstring(v.size()) + L" Icon Sets?", m, { L"Move To Recycle Bin", L"Cancel" }, style || used) != 0) return; SetCursor(LoadCursor(0, IDC_WAIT)); auto left = removeIconSets(v); if (style && std::find(left.begin(), left.end(), cfg.iconStyle) == left.end()) { cfg.iconStyle.clear(); commit(); }
+        again = true; if (ask(h, v.size() == 1 ? L"Remove This Icon Set?" : L"Remove These " + std::to_wstring(v.size()) + L" Icon Sets?", m, { L"Move To Recycle Bin", L"Cancel" }, style || used) != 0) return; std::vector<Str> left; whileBusy(h, L"Moving icon sets to the Recycle Bin\u2026", [&] { left = removeIconSets(v); }); if (style && std::find(left.begin(), left.end(), cfg.iconStyle) == left.end()) { cfg.iconStyle.clear(); commit(); }
         dockReloadIcons(); load(); ticked.clear(); if (left.empty()) removing = false; else { Str l; for (auto& s : left) l += s + L"\n"; ticked.insert(left.begin(), left.end()); ask(h, L"Some Sets Couldn't Be Removed", l + L"\nAnother program may have a file in them open.", { L"OK" }, true); }
     }
     struct Peek { ComPtr<ID2D1Bitmap> pic; int n = 0; }; std::map<Str, Peek> peeks;      // each set's first picture and how many it has, read a few at a time
-    bool tile(const Str& name, D2D1_RECT_F r, bool on, bool live, bool count, bool& more, LARGE_INTEGER began) {
+    bool tile(const Str& name, D2D1_RECT_F r, bool on, bool live, bool count, const Str& label = Str()) {
         bool go = hit(r) && live, over = in(r) && live; box(r, on ? C::accent : over ? 0x3A3A35 : C::raised); if (!on) frame(r, C::line); auto p = peeks.find(name);
-        if (p == peeks.end()) { LARGE_INTEGER n, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); if ((n.QuadPart - began.QuadPart) * 1000 / f.QuadPart > 25) more = true; else {
-            auto v = iconsIn(iconSetDir(name)); Peek q; q.n = (int)v.size(); Pix x; int z = (int)(32 * k); bool ok = false; if (iconSetIsStyle(name)) { Item i; i.type = IT_BIN; bool miss; ok = loadItemPix(i, name, true, z, x, miss); } for (size_t i = 0; !ok && i < v.size() && i < 5; i++) ok = loadIconFile(v[i], z, x);
-            if (ok && x.w) t->CreateBitmap(D2D1::SizeU(x.w, x.h), x.px.data(), x.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &q.pic); p = peeks.emplace(name, q).first; } }
+        if (p == peeks.end()) need.push_back(name);
         float h2 = r.bottom - r.top, z = std::min(32.f, h2 - 8), ix = r.left + 8; if (p != peeks.end() && p->second.pic) t->DrawBitmap(p->second.pic.Get(), R(ix, r.top + (h2 - z) / 2, z, z)); float tx = ix + z + 8; UINT32 ink = on ? C::ink : C::text;
-        if (count) { say(name, { tx, r.top + 5, r.right - 6, r.top + 25 }, ink, on ? f13b.Get() : 0); if (p != peeks.end()) say(std::to_wstring(p->second.n) + (p->second.n == 1 ? L" icon" : L" icons"), { tx, r.top + 24, r.right - 6, r.top + 42 }, on ? C::ink : C::muted, f12.Get()); } else say(name, { tx, r.top, r.right - 6, r.bottom }, ink, on ? f13b.Get() : 0); return go;
+        if (count) { say(label.empty() ? name : label, { tx, r.top + 5, r.right - 6, r.top + 25 }, ink, on ? f13b.Get() : 0); if (p != peeks.end()) say(std::to_wstring(p->second.n) + (p->second.n == 1 ? L" icon" : L" icons"), { tx, r.top + 24, r.right - 6, r.top + 42 }, on ? C::ink : C::muted, f12.Get()); } else say(name, { tx, r.top, r.right - 6, r.bottom }, ink, on ? f13b.Get() : 0); return go;
     }
     struct WinPeek { ComPtr<ID2D1Bitmap> pic; int from = 0; }; std::map<int, WinPeek> winPeeks; Str winLook; int iconTab = 0;
     static Str keepLocal(const Str& spec) {         // a picture on another PC is copied in, so the dock never has to wait for that PC
-        if (netHost(expand(spec)).empty()) return spec; Str f = expand(spec), at; size_t c = f.rfind(L','); if (c != Str::npos && isIconLibrary(f.substr(0, c))) { at = f.substr(c); f.resize(c); } const Str set = L"Chosen Icons"; importIcons({ f }, set);
-        WIN32_FILE_ATTRIBUTE_DATA a{}, b{}; if (!GetFileAttributesEx(f.c_str(), GetFileExInfoStandard, &a)) return L""; std::vector<Str> v; looseFiles(iconSetDir(set), v); for (auto& x : v) if (!_wcsicmp(PathFindExtension(x.c_str()), PathFindExtension(f.c_str())) && GetFileAttributesEx(x.c_str(), GetFileExInfoStandard, &b) && a.nFileSizeLow == b.nFileSizeLow && !CompareFileTime(&a.ftLastWriteTime, &b.ftLastWriteTime)) return x + at; return L"";
+        if (netHost(expand(spec)).empty()) return spec; Str f = expand(spec), at; size_t c = f.rfind(L','); if (c != Str::npos && isIconLibrary(f.substr(0, c))) { at = f.substr(c); f.resize(c); } Str k = iconKeepOne(f, L"Chosen Icons"); return k.empty() ? k : k + at;
     }
-    void setWinIcon(int im, const Str& spec) { if (spec.empty()) cfg.winIcons.erase(im); else { Str v = keepLocal(spec); if (v.empty()) { ask(h, L"That Icon Can't Be Used", L"It couldn't be copied from the other PC. Nothing was changed.", { L"OK" }, true); return; } cfg.winIcons[im] = v; } commit(); dockReloadIcons(); fencesApply(); redraw(); }
+    void setWinIcon(int im, const Str& spec) { if (spec.empty()) cfg.winIcons.erase(im); else { Str v = spec; if (!netHost(expand(spec)).empty()) whileBusy(h, L"Copying the icon\u2026", [&] { v = keepLocal(spec); }); if (v.empty()) { ask(h, L"That Icon Can't Be Used", L"It couldn't be copied from the other PC. Nothing was changed.", { L"OK" }, true); return; } cfg.winIcons[im] = v; } commit(); dockReloadIcons(); fencesApply(); redraw(); }
     void windowsIconsPage(float x, float y, float w) {
-        LARGE_INTEGER began, now, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&began); bool more = false; float bw = (w - 12) / 3;
+        need.clear(); float bw = (w - 12) / 3;
         head(L"Start With A Set", x, y); say(L"Fills in every icon below that the set has. Anything it doesn't have stays as Windows has it.", R(x + 8, y + 22, w - 8, 20), C::muted, f12.Get()); y += 46;
-        std::vector<Str> o; for (auto& s : sets) if (iconSetIsStyle(s) || s == cfg.iconStyle) o.push_back(s); if (button(L"Windows Default", R(x, y, bw, 36), cfg.iconStyle.empty())) { cfg.iconStyle.clear(); commit(); dockReloadIcons(); fencesApply(); }
-        for (size_t i = 0; i < o.size(); i++) if (tile(o[i], R(x + ((i + 1) % 3) * (bw + 6), y + ((i + 1) / 3) * 42, bw, 36), cfg.iconStyle == o[i], true, false, more, began)) { cfg.iconStyle = o[i]; commit(); dockReloadIcons(); fencesApply(); } y += (o.size() / 3 + 1) * 42 + 8;
+        std::vector<Str> o; for (auto& s : rows) if (s.style || s.name == cfg.iconStyle) o.push_back(s.name); if (button(L"Windows Default", R(x, y, bw, 36), cfg.iconStyle.empty())) { cfg.iconStyle.clear(); commit(); dockReloadIcons(); fencesApply(); }
+        for (size_t i = 0; i < o.size(); i++) if (tile(o[i], R(x + ((i + 1) % 3) * (bw + 6), y + ((i + 1) / 3) * 42, bw, 36), cfg.iconStyle == o[i], true, false)) { cfg.iconStyle = o[i]; commit(); dockReloadIcons(); fencesApply(); } y += (o.size() / 3 + 1) * 42 + 8;
         head(L"Choose Each One", x, y); say(L"Click one to pick its icon from any set, a .dll or a picture. These stay when you change the set above.", R(x + 8, y + 22, w - 8, 20), C::muted, f12.Get()); y += 46; Str look = iconLook(); if (look != winLook) { winLook = look; winPeeks.clear(); }
         float top = y, vh = H - y - 60, tot = (float)((windowsIconCount + 2) / 3) * 54, most = std::max(0.f, tot - vh); if (wheel && mx > x) scroll -= wheel * .6f; scroll = std::min(most, std::max(0.f, scroll)); t->PushAxisAlignedClip(R(x - 4, top - 4, w + 8, vh + 4), D2D1_ANTIALIAS_MODE_ALIASED); int pick = 0, reset = 0;
         for (int i = 0; i < windowsIconCount; i++) {
             auto& wi = windowsIcons[i]; float xx = x + (i % 3) * (bw + 6), yy = top + (i / 3) * 54 - scroll; if (yy < top - 52 || yy > top + vh) continue; bool seen = my < top + vh && my > top - 4, own = cfg.winIcons.count(wi.im) > 0; auto r = R(xx, yy, bw, 48), q = R(xx + bw - 54, yy + 23, 48, 20); bool go = hit(r) && seen; box(r, in(r) && seen ? 0x3A3A35 : C::raised); frame(r, own ? C::accent : C::line); auto p = winPeeks.find(wi.im);
-            if (p == winPeeks.end()) { QueryPerformanceCounter(&now); if ((now.QuadPart - began.QuadPart) * 1000 / f.QuadPart > 25) more = true; else { WinPeek v; Pix a; v.from = windowsIcon(wi, look, (int)(32 * k), a); if (v.from && a.w) t->CreateBitmap(D2D1::SizeU(a.w, a.h), a.px.data(), a.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &v.pic); p = winPeeks.emplace(wi.im, v).first; } }
+            if (p == winPeeks.end()) need.push_back(L"#" + std::to_wstring(wi.im) + L"|" + look);
             if (p != winPeeks.end() && p->second.pic) t->DrawBitmap(p->second.pic.Get(), R(xx + 8, yy + 8, 32, 32)); say(wi.name, R(xx + 48, yy + 5, bw - 54, 20)); if (p != winPeeks.end()) say(p->second.from == 1 ? Str(L"Your choice") : own ? Str(L"File missing") : p->second.from == 2 ? cfg.iconStyle : Str(L"Windows"), R(xx + 48, yy + 24, bw - (own ? 104 : 54), 18), own && p->second.from != 1 ? C::bad : own ? C::accent : C::muted, f12.Get());
             if (own) { bool z = hit(q, 4) && seen; box(q, in(q) && seen ? 0x4A4A44 : 0x34342F, 4); say(L"Reset", q, C::text, f12.Get(), 1); if (z) reset = wi.im; } if (go && !(own && in(q))) pick = wi.im;
         }
-        t->PopAxisAlignedClip(); if (most > 0) { float th = std::max(30.f, vh * vh / tot); box(R(x + w + 3, top + scroll / most * (vh - th), 4, th), 0x5A5A53, 2); } if (more) redraw();
-        if (button(L"Import Icons\u2026", R(x, H - 44, 150, 32), false, true)) importIconsMenu(h, [this] { load(); }); if (!cfg.winIcons.empty() && button(L"Reset All", R(x + w - 110, H - 44, 110, 32))) { cfg.winIcons.clear(); commit(); dockReloadIcons(); fencesApply(); }
+        t->PopAxisAlignedClip(); if (most > 0) { float th = std::max(30.f, vh * vh / tot); box(R(x + w + 3, top + scroll / most * (vh - th), 4, th), 0x5A5A53, 2); } loader.need(need);
+        if (button(L"Import Icons\u2026", R(x, H - 44, 150, 32), false, true)) { importIconsMenu(h, [this](const Str& s) { load(); toShow = s; }); if (!toShow.empty()) { iconTab = 1; browse(); return; } } if (!cfg.winIcons.empty() && button(L"Reset All", R(x + w - 110, H - 44, 110, 32))) { cfg.winIcons.clear(); commit(); dockReloadIcons(); fencesApply(); }
         if (reset) setWinIcon(reset, L""); else if (pick) { auto c = cfg.winIcons.find(pick); openPicker(h, c == cfg.winIcons.end() ? L"" : c->second, [this, pick](const Str& s) { setWinIcon(pick, s); }); }
     }
+    Str toShow; void browse() { Str s = toShow; toShow.clear(); browseSet(h, s, [this] { load(); }); }
     void iconPage(float x, float y, float w) {
-        LARGE_INTEGER began; QueryPerformanceCounter(&began); bool more = false; float bw = (w - 12) / 3;
+        need.clear(); float bw = (w - 12) / 3;
         if (!removing) { int r = choice(x, y, w, { L"Windows Icons", L"Your Icon Sets" }, iconTab, 30); if (r >= 0) { iconTab = r; scroll = 0; } y += 40; if (iconTab == 0) { windowsIconsPage(x, y, w); return; } }
-        head(removing ? L"Remove Icon Sets" : L"Your Icon Sets", x, y); say(removing ? L"Click the sets you want to remove. Nothing goes until you confirm it." : sets.empty() ? L"None yet. Import some icons to use them on your dock." : L"Click a set to see its icons and put one on your dock.", R(x + 8, y + 22, w - 8, 20), C::muted, f12.Get()); y += 48;
-        float top = y, vh = H - y - 60, tot = (float)((sets.size() + 2) / 3) * 54, most = std::max(0.f, tot - vh); if (wheel && mx > x) scroll -= wheel * .6f; scroll = std::min(most, std::max(0.f, scroll)); t->PushAxisAlignedClip(R(x - 4, top - 4, w + 8, vh + 4), D2D1_ANTIALIAS_MODE_ALIASED); Str show;
-        for (size_t i = 0; i < sets.size(); i++) { float yy = top + (i / 3) * 54 - scroll; if (yy < top - 52 || yy > top + vh) continue; bool on = removing && ticked.count(sets[i]) > 0; if (tile(sets[i], R(x + (i % 3) * (bw + 6), yy, bw, 48), on, my < top + vh && my > top - 4, true, more, began)) { if (!removing) show = sets[i]; else if (on) ticked.erase(sets[i]); else ticked.insert(sets[i]); again = true; } } t->PopAxisAlignedClip();
-        if (most > 0) { float th = std::max(30.f, vh * vh / tot); box(R(x + w + 3, top + scroll / most * (vh - th), 4, th), 0x5A5A53, 2); } if (more) redraw(); if (!show.empty()) { browseSet(h, show, [this] { load(); }); return; }
+        head(removing ? L"Remove Icon Sets" : L"Your Icon Sets", x, y); say(removing ? L"Click the sets you want to remove. Nothing goes until you confirm it." : !setsRead ? L"Looking\u2026" : sets.empty() ? L"None yet. Import some icons to use them on your dock." : L"Click a set to see its icons and put one on your dock.", R(x + 8, y + 22, w - 8, 20), C::muted, f12.Get()); y += 48;
+        std::vector<D2D1_POINT_2F> at; float tot = 0; int col = 0; std::vector<std::pair<float, Str>> heads; for (size_t i = 0; i < rows.size(); i++) { bool first = !i || _wcsicmp(rows[i].group.c_str(), rows[i - 1].group.c_str()); if (first) { if (col) tot += 54; col = 0; if (i) tot += 6; if (!rows[i].group.empty()) { heads.push_back({ tot, rows[i].group }); tot += 26; } } at.push_back({ x + col * (bw + 6), tot }); if (++col == 3) { col = 0; tot += 54; } } if (col) tot += 54;
+        float top = y, vh = H - y - 60, most = std::max(0.f, tot - vh); if (wheel && mx > x) scroll -= wheel * .6f; scroll = std::min(most, std::max(0.f, scroll)); t->PushAxisAlignedClip(R(x - 4, top - 4, w + 8, vh + 4), D2D1_ANTIALIAS_MODE_ALIASED); for (auto& q : heads) say(q.second, R(x + 4, top + q.first - scroll, w - 8, 22), C::accent, f13b.Get());
+        for (size_t i = 0; i < rows.size(); i++) { float yy = top + at[i].y - scroll; if (yy < top - 52 || yy > top + vh) continue; const Str& s = rows[i].name; bool on = removing && ticked.count(s) > 0; if (tile(s, R(at[i].x, yy, bw, 48), on, my < top + vh && my > top - 4, true, rows[i].loose ? Str(L"Main Folder") : rows[i].label)) { if (!removing) toShow = s; else if (on) ticked.erase(s); else ticked.insert(s); again = true; } } t->PopAxisAlignedClip(); loader.need(need);
+        if (most > 0) { float th = std::max(30.f, vh * vh / tot); box(R(x + w + 3, top + scroll / most * (vh - th), 4, th), 0x5A5A53, 2); } if (!toShow.empty()) { browse(); return; }
         if (removing) {
             if (button(L"Cancel", R(x, H - 44, 110, 32))) { removing = false; ticked.clear(); again = true; return; } bool all = ticked.size() == sets.size(); if (button(all ? L"Select None" : L"Select All", R(x + 118, H - 44, 120, 32))) { ticked.clear(); if (!all) ticked.insert(sets.begin(), sets.end()); again = true; }
             if (!ticked.empty() && button(ticked.size() == 1 ? Str(L"Remove 1 Set\u2026") : L"Remove " + std::to_wstring(ticked.size()) + L" Sets\u2026", R(x + w - 170, H - 44, 170, 32), false, true)) removeTicked(); return;
         }
-        if (!sets.empty() && button(L"Remove Sets\u2026", R(x + w - 150, H - 44, 150, 32))) { removing = true; ticked.clear(); again = true; return; }
-        if (button(L"Import Icons…", R(x, H - 44, 150, 32), false, true)) importIconsMenu(h, [this] { load(); }); if (button(L"Open Icon Folder", R(x + 158, H - 44, 150, 32))) { SHCreateDirectoryEx(0, iconSetDir(L"").c_str(), 0); ShellExecute(0, 0, iconSetDir(L"").c_str(), 0, 0, SW_SHOWNORMAL); }
+        if (!sets.empty() && button(L"Find Doubles\u2026", R(x + 270, H - 44, 126, 32))) { findDoubles(h, [this] { load(); }); again = true; return; }
+        if (!sets.empty() && button(L"Remove Sets\u2026", R(x + w - 126, H - 44, 126, 32))) { removing = true; ticked.clear(); again = true; return; }
+        if (button(L"Import Icons…", R(x, H - 44, 126, 32), false, true)) { importIconsMenu(h, [this](const Str& s) { load(); toShow = s; }); if (!toShow.empty()) { browse(); return; } } if (button(L"Open Icon Folder", R(x + 132, H - 44, 132, 32))) { SHCreateDirectoryEx(0, iconSetDir(L"").c_str(), 0); ShellExecute(0, 0, iconSetDir(L"").c_str(), 0, 0, SW_SHOWNORMAL); }
     }
     static Str fontName(const Str& f, int weight, bool italic) { Str n = f.empty() ? L"Segoe UI" : f; if (weight >= 700) n += L" Bold"; else if (weight >= 600) n += L" Semibold"; else if (weight <= 350) n += L" Light"; if (italic) n += L" Italic"; return n; }
     void fenceLookPage(float x, float x2, float y, float w, float hw) {
@@ -409,6 +417,37 @@ struct Settings : Win {
         for (int i = 0; i < (int)cfg.layouts.size(); i++) { float yy = y + i * 38 - scroll; if (yy < y - 38 || yy > y + vh) continue; auto& l = cfg.layouts[i]; box(R(x, yy, w, 34), C::panel); say(l.name, R(x + 12, yy, w - 380, 34)); say(l.when + L"   " + std::to_wstring(l.fences.size()) + (l.fences.size() == 1 ? L" Fence" : L" Fences"), R(x + w - 370, yy, 200, 34), C::muted, f12.Get()); bool seen = my < y + vh && my > y; if (button(L"Use", R(x + w - 164, yy + 3, 70, 28)) && seen) use = i; if (button(L"Delete", R(x + w - 86, yy + 3, 80, 28)) && seen) del = i; } t->PopAxisAlignedClip();
         if (use >= 0) { cfg.fence = cfg.layouts[use].fences; cfg.loose = cfg.layouts[use].loose; commit(); } if (del >= 0) { cfg.layouts.erase(cfg.layouts.begin() + del); commit(); }
         say(L"Windows' own icon positions", R(x + 8, H - 44, 200, 32), C::muted); if (button(L"Save Icon Positions", R(x + w - 326, H - 44, 160, 32))) fencesSaveIcons(h); if (button(L"Put Icons Back\u2026", R(x + w - 158, H - 44, 158, 32))) fencesPutBack(h);
+    }
+    std::vector<WindowSkin> skins; std::vector<SkinApp> apps; int skinTab = 0;
+    void bar(float x, float top, float w, float vh, float full) { if (full > vh) { float th = std::max(30.f, vh * vh / full); box(R(x + w + 3, top + scroll / (full - vh) * (vh - th), 4, th), 0x5A5A53, 2); } }
+    void skinPage(float x, float y, float w) {
+        head(L"Window Skins", x, y); bool on = cfg.skins; if (toggle(L"Use Window Skins", L"Other programs' windows wear the look you choose below", x, y + 24, w, on)) { skinTurnAsk(h, on); again = true; return; } SkinStatus st = skinsStatus();
+        Str says = !st.wrong.empty() ? st.wrong : !cfg.skins ? Str(L"Off. No other program is touched.") : std::to_wstring(st.framed) + (st.framed == 1 ? L" window has" : L" windows have") + L" the full frame, and " + std::to_wstring(st.coloured) + (st.coloured == 1 ? L" has" : L" have") + L" only its colours."; bool wrap = says.size() > 100; say(says, R(x + 8, y + 72, w - 16, wrap ? 34.f : 20.f), st.wrong.empty() ? C::muted : C::bad, f12.Get(), 0, wrap); y += wrap ? 114 : 100;
+        int r = choice(x, y, w, { L"Skins", L"Programs", L"Taskbar" }, skinTab, 30); if (r >= 0) { skinTab = r; scroll = 0; apps = skinApps(); } y += 40; if (skinTab == 1) { skinPrograms(x, y, w); return; } if (skinTab == 2) { skinTaskbar(x, y, w); return; }
+        float gap = 10, bw = (w - 2 * gap) / 3, bh = 82, top = y, vh = H - y - 56; size_t mine = 0; for (auto& s : skins) mine += s.own; auto rows = [](size_t n) { return (float)((n + 2) / 3); }; float full = (mine ? 26 + rows(mine) * (bh + 28) + 4 : 0) + 26 + rows(skins.size() - mine) * (bh + 28); if (wheel && mx > x) scroll -= wheel * .6f; scroll = std::min(std::max(0.f, full - vh), std::max(0.f, scroll)); y -= scroll;
+        t->PushAxisAlignedClip(R(x - 4, top - 2, w + 8, vh + 2), D2D1_ANTIALIAS_MODE_ALIASED); int take = -1, dots = -1; bool seen = my >= top && my < top + vh;
+        for (int g = 0; g < 2; g++) {
+            if (g == 0 && !mine) continue; head(g ? L"StormDock's" : L"Your Own", x, y); y += 26; int n = 0; for (int i = 0; i < (int)skins.size(); i++) {
+                auto& s = skins[i]; if (s.own != (g == 0)) continue; auto q = R(x + n % 3 * (bw + gap), y + n / 3 * (bh + 28), bw, bh); n++; if (q.bottom + 26 < top || q.top > top + vh) continue; bool sel = s.id == cfg.skin; bool go = hit(q) && seen; Pix p = skinSample(s, (int)(bw * k), (int)(bh * k), k, s.name.c_str());
+                if (p.w) { ComPtr<ID2D1Bitmap> m; t->CreateBitmap(D2D1::SizeU(p.w, p.h), p.px.data(), p.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &m); if (m) t->DrawBitmap(m.Get(), q); }
+                if (sel) frame({ q.left - 2, q.top - 2, q.right + 2, q.bottom + 2 }, C::accent, 5, 3); else if (in(q) && seen) frame(q, C::text, 3, 1.5f); say(s.name, { q.left + 2, q.bottom + 2, q.right - 30, q.bottom + 24 }, sel ? C::accent : C::text, f12.Get()); if (button(L"\u22EF", R(q.right - 28, q.bottom + 4, 28, 19)) && seen) dots = i; if (go) take = i;
+            } y += rows(n) * (bh + 28) + 4;
+        }
+        t->PopAxisAlignedClip(); bar(x, top, w, vh, full); if (button(L"Make Your Own\u2026", R(x, H - 44, 150, 32), false, true)) { WindowSkin s; if (!skinFind(cfg.skin, s)) s = skinsBuiltIn()[0]; skinMake(h, s, [this] { load(); }); return; } if (button(L"Import\u2026", R(x + 158, H - 44, 100, 32))) { skinImport(h); load(); again = true; } say(L"\u22EF changes, exports or deletes one.", R(x + 270, H - 44, w - 270, 32), C::muted, f12.Get());
+        if (dots >= 0) { WindowSkin s = skins[dots]; skinMenu(h, s, [this] { load(); }); load(); again = true; return; } if (take >= 0 && skins[take].id != cfg.skin) { cfg.skin = skins[take].id; commit(); }
+    }
+    void skinTaskbar(float x, float y, float w) {
+        if (toggle(L"Skin The Taskbar", L"A bar in the skin's look, with a named button for each window", x, y, w, cfg.skinBar)) commit(); y += 62; if (toggle(L"As Tall As Windows' Own", L"Off, it is the height it was in that Windows, and your windows get the room", x, y, w, cfg.skinBarTall)) commit(); y += 62; head(L"Start Button", x, y); y += 26; int r = choice(x, y, w, { L"The Skin's Own", L"My Own Picture\u2026" }, cfg.skinStart.empty() ? 0 : 1, 30); if (r == 0 && !cfg.skinStart.empty()) { cfg.skinStart.clear(); commit(); } if (r == 1) { auto v = pickFiles(h, L"Choose A Start Button Picture", false, false, L"Pictures\0*.png;*.bmp;*.jpg;*.gif\0All Files\0*.*\0"); if (!v.empty()) { cfg.skinStart = v[0]; commit(); } again = true; } y += 38;
+        say(cfg.skinStart.empty() ? Str(L"A picture can hold three looks, one below another: usual, pointed at and pressed.") : Str(PathFindFileName(cfg.skinStart.c_str())), R(x + 8, y, w - 16, 20), C::muted, f12.Get()); y += 40; head(L"How It Works", x, y); y += 24;
+        say(L"Click a button to open or minimise its window, middle-click to close it, and right-click for its menu. The arrow opens hidden icons, the sound and network signs open Quick Settings, and the clock opens notifications. Right-click an empty part for more, including Windows' own taskbar for a moment.\n\nWindows' taskbar is only hidden, and comes back when this is off or StormDock closes. Programs you've pinned to it are reached from Start or the dock.", R(x + 8, y, w - 16, 150), C::muted, f12.Get(), 0, true);
+    }
+    void skinPrograms(float x, float y, float w) {
+        int r = choice(x, y, w, { L"Every Program It Suits", L"Only The Ones I Choose" }, cfg.skinOnly); if (r >= 0 && (r == 1) != cfg.skinOnly) { cfg.skinOnly = r == 1; commit(); } y += 40; head(L"Programs That Draw Their Own Title Bar", x, y); r = choice(x, y + 26, w, { L"Full Frame Around Them", L"Colours Only", L"Leave Alone" }, 2 - cfg.skinOthers, 30); if (r >= 0 && 2 - r != cfg.skinOthers) { cfg.skinOthers = 2 - r; commit(); } y += 68; if (cfg.skinOthers == 2) { float half = (w - 24) / 2; if (toggle(L"Colour Their Toolbars Too", L"With round arrows in File Explorer", x, y, half, cfg.skinRows)) commit(); if (toggle(L"Skin Inside File Explorer", L"Scroll bars and column headings", x + half + 24, y, half, cfg.skinInside)) commit(); y += 62; }
+        head(L"Open Programs", x, y); if (button(L"Refresh", R(x + w - 90, y - 4, 90, 26))) { apps = skinApps(); again = true; } y += 28; auto& v = cfg.skinOnly ? cfg.skinJust : cfg.skinSkip; float top = y, vh = H - y - 40, full = apps.size() * 46.f; if (wheel && mx > x) scroll -= wheel * .6f; scroll = std::min(std::max(0.f, full - vh), std::max(0.f, scroll)); if (apps.empty()) say(L"No programs have a window open.", R(x + 8, y, w, 24), C::muted); t->PushAxisAlignedClip(R(x - 4, top, w + 8, vh), D2D1_ANTIALIAS_MODE_ALIASED); Str flip;
+        for (size_t i = 0; i < apps.size(); i++) {
+            float yy = top + i * 46 - scroll; if (yy < top - 46 || yy > top + vh) continue; auto& a = apps[i]; bool named = std::find(v.begin(), v.end(), a.exe) != v.end(), use = named == cfg.skinOnly; const wchar_t* what = a.kind == 0 ? L"Runs as administrator, so it can't have a skin" : a.kind == 1 ? L"A game, or has a shape of its own: colours only" : a.exe == L"explorer.exe" && a.kind > 1 ? L"Gets a separate frame, and its scroll bars and headings are skinned" : a.kind == 2 ? L"Gets a separate frame around it. Nothing is loaded into it" : a.kind > 2 ? L"Can have the full frame" : L"Not open just now"; bool was = use; Str n = a.exe + (a.title.empty() ? Str() : L"   " + a.title); if (toggle(n, what, x, yy, w - 8, use) && my >= top && my < top + vh && use != was) flip = a.exe;
+        }
+        t->PopAxisAlignedClip(); bar(x, top, w, vh, full); say(L"Games, security programs and password managers are never loaded into, whatever is chosen here.", R(x + 8, H - 34, w - 8, 20), C::muted, f12.Get()); if (!flip.empty()) { auto k = std::find(v.begin(), v.end(), flip); if (k == v.end()) v.push_back(flip); else v.erase(k); commit(); }
     }
     void setupPage(float x, float y, float w) {
         head(L"Saved Setups", x, y); say(L"Keep how StormDock is set up under a name, go back to it later, or take it to another PC.", R(x + 8, y + 22, w, 20), C::muted, f12.Get()); y += 50; int act = 0; if (button(L"Save Settings As\u2026", R(x, y, 160, 32), false, true)) act = 1; if (button(L"Import\u2026", R(x + w - 216, y, 104, 32))) act = 2; if (button(L"Export\u2026", R(x + w - 104, y, 104, 32))) act = 3; y += 46;
@@ -448,10 +487,10 @@ struct Settings : Win {
         if (wheel && mx > x) scroll -= wheel * .6f; if (key == VK_NEXT) scroll += vh; if (key == VK_PRIOR) scroll -= vh; scroll = std::min(std::max(0.f, tm.height - vh), std::max(0.f, scroll)); t->PushAxisAlignedClip(R(x, y, w, vh), D2D1_ANTIALIAS_MODE_ALIASED); t->DrawTextLayout({ x + 8, y - scroll }, l.Get(), c(C::text)); t->PopAxisAlignedClip();
         if (tm.height > vh) { float th = std::max(30.f, vh * vh / tm.height); box(R(x + w - 6, y + scroll / (tm.height - vh) * (vh - th), 5, th), 0x5A5A53, 3); }
     }
-    void closed() override { peeks.clear(); winPeeks.clear(); removing = false; ticked.clear(); if (held) { held = false; dockHoldOpen(false); } }
+    void closed() override { loader.end(); setsTicket++; setsRead = false; rows.clear(); sets.clear(); toShow.clear(); peeks.clear(); winPeeks.clear(); removing = false; ticked.clear(); }
 };
 static Settings settings;
-void openSettings(int page) { settings.page = page; settings.load(); if (settings.h) { ShowWindow(settings.h, SW_RESTORE); SetForegroundWindow(settings.h); settings.redraw(); return; } settings.open(L"StormDock Settings", 780, 660, 0); settings.held = true; dockHoldOpen(true); settings.show(); }
+void openSettings(int page) { settings.page = page; settings.load(); if (settings.h) { ShowWindow(settings.h, SW_RESTORE); SetForegroundWindow(settings.h); settings.redraw(); return; } settings.open(L"StormDock Settings", 780, 660, 0); settings.iconsLoad(); settings.show(); }
 static std::vector<SavedSetup> menuSetups;       // as they were when the menu opened
 void setupsMenu(HMENU m) {
     HMENU s = CreatePopupMenu(); AppendMenu(m, MF_POPUP, (UINT_PTR)s, L"Saved Setups"); Str n; menuSetups = setupList(n); for (size_t i = 0; i < menuSetups.size() && i < 40; i++) { Str t = menuSetups[i].name; for (size_t k = 0; (k = t.find(L'&', k)) != Str::npos; k += 2) t.insert(k, 1, L'&'); AppendMenu(s, menuSetups[i].damaged ? MF_GRAYED : 0, 210 + i, (t + L"\u2026").c_str()); } if (!menuSetups.empty()) AppendMenu(s, MF_SEPARATOR, 0, 0); AppendMenu(s, 0, 200, L"Save Settings As\u2026"); AppendMenu(s, 0, 201, L"Manage Saved Setups\u2026");

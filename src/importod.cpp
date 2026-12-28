@@ -74,7 +74,7 @@ std::vector<Str> iconSets() {
     return v;
 }
 
-bool iconSetIsStyle(const Str& name) { Str d = iconSetDir(name) + L"\\"; for (auto f : { L"imageres_3.ico", L"imageres.dll", L"imageres.dll.mun", L"shell32_4.ico", L"shell32.dll", L"shell32.dll.mun" }) if (PathFileExists((d + f).c_str())) return true; return false; }
+bool iconSetIsStyle(const Str& name) { Str d = iconSetDir(name) + L"\\"; for (auto f : { L"imageres_3.ico", L"shell32_4.ico" }) if (PathFileExists((d + f).c_str())) return true; d.pop_back(); return !iconLibOf(d, true).empty() || !iconLibOf(d, false).empty(); }
 int iconSetsInUse(const std::vector<Str>& names) {
     int n = 0; for (auto& i : cfg.items) { bool in = false; for (auto& s : names) { Str d = iconSetDir(s) + L"\\"; for (auto& p : { i.icon, i.iconFull }) { Str q = expand(p); if (q.size() > d.size() && !_wcsnicmp(q.c_str(), d.c_str(), d.size())) in = true; } } n += in; }
     for (auto& w : cfg.winIcons) for (auto& s : names) { Str d = iconSetDir(s) + L"\\", q = expand(w.second); if (q.size() > d.size() && !_wcsnicmp(q.c_str(), d.c_str(), d.size())) { n++; break; } } return n;
@@ -83,39 +83,4 @@ std::vector<Str> removeIconSets(const std::vector<Str>& names) {
     std::vector<Str> left; auto known = iconSets(); ComPtr<IFileOperation> o; bool ok = SUCCEEDED(CoCreateInstance(CLSID_FileOperation, 0, CLSCTX_ALL, IID_PPV_ARGS(&o))) && SUCCEEDED(o->SetOperationFlags(FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT)); int n = 0;       // Windows asks first if one can't go to the Recycle Bin
     for (auto& s : names) { if (std::find(known.begin(), known.end(), s) == known.end()) continue; ComPtr<IShellItem> i; if (ok && SUCCEEDED(SHCreateItemFromParsingName(iconSetDir(s).c_str(), 0, IID_PPV_ARGS(&i))) && SUCCEEDED(o->DeleteItem(i.Get(), 0))) n++; }
     if (n) o->PerformOperations(); for (auto& s : names) if (PathIsDirectory(iconSetDir(s).c_str())) left.push_back(s); return left;
-}
-
-// Since 2019 Windows keeps the icons of its own .dll files in SystemResources, next to System32, in a file with .mun on the end. The .dll copied by itself has none.
-static Str iconsOf(const Str& f) {
-    if (_wcsicmp(PathFindExtension(f.c_str()), L".dll")) return f; size_t a = f.rfind(L'\\'); if (a == Str::npos) return f; Str dir = f.substr(0, a), n = f.substr(a + 1); size_t b = dir.rfind(L'\\');
-    for (auto& m : { dir + L"\\" + n + L".mun", b == Str::npos ? Str() : dir.substr(0, b) + L"\\SystemResources\\" + n + L".mun" }) if (!m.empty() && PathFileExists(m.c_str())) return m; return f;
-}
-
-static void gather(const Str& path, std::vector<Str>& out, int depth) {
-    DWORD a = GetFileAttributes(path.c_str()); if (a == INVALID_FILE_ATTRIBUTES) return;
-    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { if (isIconLibrary(path) || isPicture(path)) out.push_back(path); return; }
-    if (depth > 3 || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return;
-    WIN32_FIND_DATA f; HANDLE h = FindFirstFile((path + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return;
-    do if (wcscmp(f.cFileName, L".") && wcscmp(f.cFileName, L"..")) gather(path + L"\\" + f.cFileName, out, depth + 1); while (FindNextFile(h, &f)); FindClose(h);
-}
-
-Str importIcons(const std::vector<Str>& paths, const Str& setName) {
-    std::vector<Str> files; for (auto& p : paths) gather(p, files, 0);
-    Str dir = iconSetDir(setName); int done = 0, bad = 0, empty = 0; SHCreateDirectoryEx(0, dir.c_str(), 0);
-    for (auto& f : files) f = iconsOf(f); std::sort(files.begin(), files.end()); files.erase(std::unique(files.begin(), files.end()), files.end());
-    for (auto& f : files) {
-        if (isIconLibrary(f) && iconCount(f) == 0) { empty++; continue; }
-        Str name = PathFindFileName(f.c_str()), to = dir + L"\\" + name;
-        for (int n = 2; PathFileExists(to.c_str()) && n < 1000; n++) {                          // same name: keep both, unless it's the same file
-            WIN32_FILE_ATTRIBUTE_DATA a{}, b{}; GetFileAttributesEx(f.c_str(), GetFileExInfoStandard, &a); GetFileAttributesEx(to.c_str(), GetFileExInfoStandard, &b);
-            if (a.nFileSizeLow == b.nFileSizeLow && !CompareFileTime(&a.ftLastWriteTime, &b.ftLastWriteTime)) break;
-            size_t dot = name.rfind(L'.'); to = dir + L"\\" + name.substr(0, dot) + L" (" + std::to_wstring(n) + L")" + name.substr(dot);
-        }
-        if (CopyFile(f.c_str(), to.c_str(), FALSE)) { SetFileAttributes(to.c_str(), FILE_ATTRIBUTE_NORMAL); done++; } else bad++;
-    }
-    if (!done) RemoveDirectory(dir.c_str());
-    Str r = done ? std::to_wstring(done) + (done == 1 ? L" file was" : L" files were") + L" copied into the icon set \"" + setName + L"\"." : Str(L"No icons were found there.");
-    if (empty) r += L"\n" + std::to_wstring(empty) + L" held no icons.";
-    if (bad) r += L"\n" + std::to_wstring(bad) + L" couldn't be copied.";
-    return r;
 }

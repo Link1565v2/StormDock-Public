@@ -8,12 +8,15 @@
 ; - Uninstalling keeps settings, saved setups, imported icons and backups unless the person ticks them. Silent: /REMOVESETTINGS and /REMOVEBACKUPS.
 ; - Where backups go is a choice too, kept in HKCU\Software\StormDock (src\backups.cpp reads it). StormDock itself moves the ones already
 ;   made, the next time it starts. Silent: /BACKUPS="folder", and /MOVEBACKUPS=no to leave them where they are.
+; - Programs keep the window-skin parts they were given loaded until they close. Nothing waits for that: each part's name sums its contents, so
+;   a new version's go beside the old ones, which StormDock takes away once it can (skinsTidyParts in src\skins.cpp).
 ; - A silent install never asks anything: what it can't do goes in the log (/LOG=) and it stops with nothing changed.
-#ifndef Exe
+#if !defined(Exe) || !defined(Skin64) || !defined(Skin32) || !defined(SkinHelper)
   #error Build this with build.ps1 -Setup
 #endif
 #define AppVersion GetVersionNumbersString(Exe)
 #define AppVersion Copy(AppVersion, 1, RPos(".", AppVersion) - 1)
+#define SkinPath ExtractFilePath(Exe)
 #define Guid "7C1E5B0A-2F64-4D39-A8B1-53D6E90F4C27"
 #define Site "https://github.com/Link1565v2/StormDock-Public"
 
@@ -40,7 +43,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputBaseFilename=StormDockSetup
-SetupIconFile=..\branding\stormdock.ico
+SetupIconFile=..\branding\stormdock-square.ico
 UninstallDisplayIcon={app}\StormDock.exe
 UninstallDisplayName=StormDock
 LicenseFile=..\LICENSE
@@ -72,6 +75,10 @@ Name: startup; Description: "Start StormDock with Windows"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "StormDock.exe"; Flags: ignoreversion
+; The window-skin parts, loaded in place so nothing is written out at runtime. One that's already there may be in use, and has nothing to change.
+Source: "{#SkinPath}{#Skin64}"; DestDir: "{app}"; Flags: ignoreversion; Check: PartMissing('{#Skin64}')
+Source: "{#SkinPath}{#Skin32}"; DestDir: "{app}"; Flags: ignoreversion; Check: PartMissing('{#Skin32}')
+Source: "{#SkinPath}{#SkinHelper}"; DestDir: "{app}"; Flags: ignoreversion; Check: PartMissing('{#SkinHelper}')
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [InstallDelete]
@@ -221,7 +228,7 @@ begin
     end;
   end;
   if Dir = '' then Exit;
-  // Its helpers end by themselves once it has (one of them puts the desktop's icons back).
+  // Its helpers end by themselves once it has (one of them puts the desktop's icons back). The skin parts aren't waited for: see the top.
   for I := 1 to 60 do begin
     if not InUse(AddBackslash(Dir) + 'StormDock.exe') then Exit;
     Sleep(250);
@@ -270,7 +277,7 @@ begin
     repeat
       N := Lowercase(F.Name);
       if (N = '.') or (N = '..') then Continue;
-      if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) or not (WildcardMatch(N, 'stormdock*.exe') or WildcardMatch(N, 'unins0*') or (N = 'license.txt') or (N = 'license')) then Result := False;
+      if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) or not (WildcardMatch(N, 'stormdock*.exe') or WildcardMatch(N, 'stormskin*') or WildcardMatch(N, 'unins0*') or (N = 'license.txt') or (N = 'license')) then Result := False;
     until not Result or not FindNext(F);
   finally
     FindClose(F);
@@ -478,7 +485,7 @@ end;
 
 function HasBackups(Dir: String): Boolean;
 begin
-  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock');
+  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock') or AnyLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin');
 end;
 
 // A folder of their own, not loose among other things.
@@ -655,6 +662,37 @@ begin
   if (Result = '') and Updating and not SameFile(PrevDir, Dir) then Result := CloseOrAsk(PrevDir, False, WizardSilent);
 end;
 
+// Is this window-skin part not there yet, or damaged? Its name ends in the start of its own SHA-256.
+function PartMissing(Name: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  Result := True;
+  if FileExists(Path) then try
+    Result := Pos('-' + Copy(GetSHA256OfFile(Path), 1, 16) + '.', Lowercase(Name)) = 0;
+  except
+    Log('Can''t read ' + Path + ': ' + GetExceptionMessage);
+  end;
+end;
+
+// The window-skin parts in a folder StormDock is leaving. A program that had one keeps the file open until it closes, so a file that can't be
+// deleted is moved to the temporary folder instead: Windows allows that, and tidies up there by itself.
+procedure RemoveParts(Dir: String);
+var
+  F: TFindRec;
+begin
+  Dir := AddBackslash(Dir);
+  if not FindFirst(Dir + 'StormSkin*', F) then Exit;
+  try
+    repeat
+      if not DeleteFile(Dir + F.Name) and not RenameFile(Dir + F.Name, AddBackslash(GetEnv('TEMP')) + GetDateTimeString('yyyymmddhhnnss', '-', ':') + '-' + F.Name) then Log('Still in use, so left: ' + Dir + F.Name);
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
 // StormDock's own files in a folder it's no longer in. Anything else there is left.
 procedure ClearFolder(Dir: String);
 var
@@ -662,6 +700,7 @@ var
 begin
   Dir := AddBackslash(Dir);
   DeleteFile(Dir + 'StormDock.exe'); DeleteFile(Dir + 'StormDock.old.exe'); DeleteFile(Dir + 'StormDock.new.exe'); DeleteFile(Dir + 'StormDock.failed.exe'); DeleteFile(Dir + 'LICENSE.txt');
+  RemoveParts(Dir);
   if FindFirst(Dir + 'unins0??.*', F) then try
     repeat DeleteFile(Dir + F.Name); until not FindNext(F);
   finally
@@ -833,7 +872,18 @@ begin
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???.stormdock*');
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-??? (Deleted).stormdock*');
   RemoveDir(Dir + '\Saved Setups');
+  DeleteLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin*');
+  RemoveDir(Dir + '\Window Skins');
   RemoveDir(Dir);
+end;
+
+// (Skin Parts: where a StormDock.exe on its own keeps them)
+procedure RemoveSkinParts;
+begin
+  RemoveParts(ExpandConstant('{app}'));
+  if UsualRunning then Exit;
+  RemoveParts(ExpandConstant('{userappdata}\StormDock\Skin Parts'));
+  RemoveDir(ExpandConstant('{userappdata}\StormDock\Skin Parts'));
 end;
 
 procedure RemoveData;
@@ -849,6 +899,9 @@ begin
     DeleteLike(Dir + '\Setups', '*.stormdock.new');
     DeleteLike(Dir + '\Setups', '*.stormdock.damaged');
     RemoveDir(Dir + '\Setups');
+    DeleteLike(Dir + '\Window Skins', '*.stormskin');
+    RemoveDir(Dir + '\Window Skins');
+    DeleteLike(Dir, 'window-skins.state');
     RemoveDir(Dir);
   end;
   // The choice of folder stays for as long as there are backups in it, so StormDock finds them if it's installed again.
@@ -868,6 +921,7 @@ var
 begin
   if Step = usUninstall then begin
     ShowDesktopIcons;
+    RemoveSkinParts;
     // Its own startup entry, not one for a copy kept somewhere else.
     if RegQueryStringValue(HKCU, RunKey, 'StormDock', S) and SameFile(RemoveQuotes(S), ExpandConstant('{app}\StormDock.exe')) then begin
       RegDeleteValue(HKCU, RunKey, 'StormDock');

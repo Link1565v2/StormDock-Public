@@ -1,5 +1,6 @@
 // The dock window: layout, zoom, sliding in and out, mouse, drag and drop.
 #include "common.h"
+#include "iconsets.h"
 #include <set>
 #include <atomic>
 #include <d3d11.h>
@@ -23,6 +24,8 @@ static Pix snap; static ComPtr<ID2D1Bitmap> snapBmp, face; static COLORREF faceT
 static bool binFull = false; static long long binCount = 0; static bool barReg = false; static UINT iconGen = 0; static bool liveBlur = false;
 static LARGE_INTEGER last; static ULONGLONG lastMouse; static float atA = 0, atD = 0;        // the pointer, along and out from the edge
 enum { T_SHOW = 1, T_LEAVE, T_BIN, T_RUN, T_RETRY };
+
+static bool leaving = false; static void leaveIn(int ms) { leaving = true; SetTimer(hMain, T_LEAVE, ms, 0); }        // look in a moment whether an auto-hiding dock can go away again
 
 static bool vert() { return cfg.edge == ABE_LEFT || cfg.edge == ABE_RIGHT; }
 static D2D1_RECT_F box(float a0, float d0, float a1, float d1) {        // along, and distance from the edge
@@ -290,7 +293,8 @@ static void place() {
     reserved = want; RECT edge = w;
     if (want) {
         APPBARDATA a{}; a.uEdge = cfg.edge; a.rc = m; auto cut = [&] { if (cfg.edge == ABE_TOP) a.rc.bottom = a.rc.top + need; else if (cfg.edge == ABE_BOTTOM) a.rc.top = a.rc.bottom - need; else if (cfg.edge == ABE_LEFT) a.rc.right = a.rc.left + need; else a.rc.left = a.rc.right - need; };
-        cut(); appbar(ABM_QUERYPOS, a); cut(); appbar(ABM_SETPOS, a); edge = a.rc;
+        cut(); appbar(ABM_QUERYPOS, a); cut(); int own = 0, top = cfg.edge == ABE_BOTTOM ? skinBarTop(scr.h, own) : 0, low = top && a.rc.bottom == own ? top - own : 0;       // Windows only knows its own taskbar: sit on the shorter skinned one, and keep that much less room
+        if (low) a.rc.top = std::min<LONG>(a.rc.top + low, a.rc.bottom - 1); appbar(ABM_SETPOS, a); edge = a.rc; edge.bottom += low;
     } else GetMonitorInfo(scr.h, &mi), edge = mi.rcWork;
     if (cfg.edge == ABE_TOP) area.top = edge.top; else if (cfg.edge == ABE_BOTTOM) area.bottom = edge.bottom; else if (cfg.edge == ABE_LEFT) area.left = edge.left; else area.right = edge.right; if (vert()) { area.top = w.top; area.bottom = w.bottom; }
     float lw, lh; labelMake(L"\u00C1g", dpi, lw, lh);      // room for a name past the icons
@@ -306,6 +310,7 @@ static void showStrip(bool on) {
     SetWindowPos(strip, HWND_TOPMOST, x, y, vert() ? t : a1 - a0, vert() ? a1 - a0 : t, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
+static void animate();
 static void showDock(bool now) {
     if (full && cfg.hideFull) return; KillTimer(hMain, T_SHOW); waiting = false; if (shown && slideTo == 0) return;
     if (!shown) {
@@ -319,7 +324,15 @@ static void hideDock(bool now) {
     slideTo = 1; moving = true; QueryPerformanceCounter(&last); if (now) { slideK = 1; dockFrame(); }
 }
 
+// True when a setting that shows on the dock itself is not what it was the last time: only those bring an auto-hidden dock out.
+static bool lookChanged() {
+    static Str was; static Glass glass; Str s; auto n = [&](int v) { s += std::to_wstring(v) + L"|"; }; auto t = [&](const Str& v) { s += v + L"|"; }; n(cfg.edge); n(cfg.mode); n(cfg.primary); t(cfg.monitor); n(cfg.size); n(cfg.spacing); n(cfg.sepWidth); n(cfg.gap); n(cfg.indicators);
+    n(cfg.zoomOn); if (cfg.zoomOn) { n(cfg.zoom); n(cfg.spread); } n(cfg.labels); if (cfg.labels) { t(cfg.labelFont); n(cfg.labelSize); n(cfg.labelWeight); n(cfg.labelStretch); n(cfg.labelItalic); n(cfg.labelBox); n(cfg.labelText); if (cfg.labelBox) n(cfg.labelBack); }
+    t(cfg.iconStyle); for (auto& w : cfg.winIcons) { n(w.first); t(w.second); } for (auto& i : cfg.items) { n(i.type); t(i.title); t(i.target); t(i.icon); t(i.iconFull); }
+    bool ch = !was.empty() && (s != was || !sameGlass(glass, cfg.glass)); was = s; glass = cfg.glass; return ch;
+}
 void dockLayout() {
+    bool look = lookChanged();
     if (cfg.gpu != gpuAsked) { freeGpu(); gpuAsked = gpu = cfg.gpu; makeWindows(); if (shown) moving = true; }
     place(); int w = vert() ? depth : len, h = vert() ? len : depth;
     int x = cfg.edge == ABE_RIGHT ? area.right - w : area.left, y = cfg.edge == ABE_BOTTOM ? area.bottom - h : area.top; RECT at; GetWindowRect(wnd, &at); static int edgeWas = -1; static Str screenWas;
@@ -333,9 +346,10 @@ void dockLayout() {
     } else if (!liveBlur && back) { DestroyWindow(back); back = 0; }
     static int s0 = 0, z0 = 0; if (s0 != S || z0 != Z) { bool first = !s0; s0 = S; z0 = Z; if (first) dockReloadIcons(); else SetTimer(hMain, T_RETRY, 200, 0); } if (cfg.indicators && shown) { checkRunning(); SetTimer(hMain, T_RUN, 3000, 0); } else KillTimer(hMain, T_RUN);
     if (full && cfg.hideFull) { shown = false; showWindows(false); showStrip(false); return; }
-    if (cfg.mode == MODE_AUTOHIDE && !hold && !shown) showStrip(true); else if (!shown) showDock(true); else { slideTo = 0; dockRedraw(); showWindows(true); showStrip(false); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, 1500, 0); }
+    bool hides = cfg.mode == MODE_AUTOHIDE; if (hides && !hold && !shown) { if (look) showDock(false); else showStrip(true); } else if (!shown) showDock(true); else { if (look || !hides) { if (slideTo) animate(); slideTo = 0; } dockRedraw(); showWindows(true); showStrip(false); }
+    if (hides && shown && (look || !leaving)) leaveIn(uiOpen() ? 2500 : 1500);        // long enough to see what a setting did. Other changes leave a dock that is on its way out alone
 }
-void dockDisplayChanged() { static RECT was; static HMONITOR mon; Screen s = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(s.h, &mi); RECT k = mi.rcWork; if (s.h == mon && EqualRect(&k, &was)) return; dockLayout(); GetMonitorInfo(s.h, &mi); was = mi.rcWork; mon = s.h; }
+void dockDisplayChanged() { static RECT was; static HMONITOR mon; static int bar; Screen s = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(s.h, &mi); RECT k = mi.rcWork; int own = 0, top = skinBarTop(s.h, own); if (s.h == mon && top == bar && EqualRect(&k, &was)) return; bar = top; dockLayout(); GetMonitorInfo(s.h, &mi); was = mi.rcWork; mon = s.h; }
 
 static bool cursorIn() {
     POINT p; GetCursorPos(&p); RECT r; GetWindowRect(wnd, &r); p.x -= r.left; p.y -= r.top; float a, d; toAD(p, a, d);
@@ -360,10 +374,10 @@ bool dockFrame() {
 }
 static void animate() { if (!moving) { moving = true; QueryPerformanceCounter(&last); } }
 
-void dockReveal(bool stay) { showDock(false); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, stay ? 3000 : cfg.hideDelay + 300, 0); }
-void dockHoldOpen(bool on) { hold += on ? 1 : -1; if (on) showDock(false); else if (!hold && cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, cfg.hideDelay + 300, 0); }
+void dockReveal(bool stay) { showDock(false); if (cfg.mode == MODE_AUTOHIDE) leaveIn(stay ? 3000 : cfg.hideDelay + 300); }
+void dockHoldOpen(bool on) { hold += on ? 1 : -1; if (on) showDock(false); else if (!hold && cfg.mode == MODE_AUTOHIDE) leaveIn(cfg.hideDelay + 300); }
 
-void changed() { Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); uiRefresh(); }
+void changed() { iconsFollow(cfg); Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); skinsApply(); uiRefresh(); }
 
 // ---- launching ----
 // Background threads only. Says so when a path's PC is offline, instead of leaving Windows to wait for it.
@@ -409,7 +423,7 @@ struct DropIn : IDropTarget {
     STDMETHODIMP QueryInterface(REFIID r, void** p) { if (r == IID_IUnknown || r == IID_IDropTarget) { *p = this; AddRef(); return S_OK; } *p = 0; return E_NOINTERFACE; }
     STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&refs); } STDMETHODIMP_(ULONG) Release() { LONG n = InterlockedDecrement(&refs); if (!n) delete this; return n; }
     DWORD over(POINTL q, DWORD allowed) {
-        if (isStrip) { showDock(false); SetTimer(hMain, T_LEAVE, 1500, 0); return DROPEFFECT_NONE; }
+        if (isStrip) { showDock(false); leaveIn(1500); return DROPEFFECT_NONE; }
         POINT p{ q.x, q.y }; ScreenToClient(wnd, &p); float a, d; toAD(p, a, d); dropOver = true; inside = true; int was = gapAt; int h = hitItem(a, d); DWORD fx = DROPEFFECT_NONE;
         if (h >= 0 && cfg.items[h].type == IT_BIN) { gapAt = -1; hot = h; fx = allowed & DROPEFFECT_MOVE ? DROPEFFECT_MOVE : DROPEFFECT_COPY; }
         else if (!cfg.locked) { hot = -1; gapAt = -1; int g = gapFor(a); gapAt = g; if ((int)gaps.size() <= (int)cfg.items.size()) gaps.resize(cfg.items.size() + 1); gapW = 0; fx = allowed & DROPEFFECT_LINK ? DROPEFFECT_LINK : DROPEFFECT_COPY; }
@@ -417,7 +431,7 @@ struct DropIn : IDropTarget {
     }
     STDMETHODIMP DragEnter(IDataObject*, DWORD, POINTL p, DWORD* e) { *e = over(p, *e); return S_OK; }
     STDMETHODIMP DragOver(DWORD, POINTL p, DWORD* e) { *e = over(p, *e); return S_OK; }
-    void end() { dropOver = false; gapAt = -1; inside = false; hot = -1; animate(); dockRedraw(); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, cfg.hideDelay + 200, 0); }
+    void end() { dropOver = false; gapAt = -1; inside = false; hot = -1; animate(); dockRedraw(); if (cfg.mode == MODE_AUTOHIDE) leaveIn(cfg.hideDelay + 200); }
     STDMETHODIMP DragLeave() { if (!isStrip) end(); return S_OK; }
     STDMETHODIMP Drop_(IDataObject* o, POINTL p, DWORD* e) {
         DWORD fx = over(p, *e); int g = gapAt, h = hot; end(); *e = fx ? DROPEFFECT_COPY : 0; if (!fx) return S_OK; auto v = dropped(o);
@@ -488,7 +502,7 @@ void dockClosing(int at, bool separator) { landing = 0; landK = 1; gapW = separa
 static void onTop(HWND w) { SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 static void dragEnd(bool cancel) {
     int from = dragging, g = gapAt; dragging = -1; gapAt = -1; press = -1; if (from < 0) return; animate();
-    { layout(0, 0); float s0 = (len - restLength()) / 2; inside = held.d <= cfg.gap + barT + 2 && held.d >= 0 && held.a >= barA0 && held.a <= barA1; atA = held.a; atD = held.d; hot = -1; tracking = false; if (inside) hoverTo = hover = std::min(len - s0, std::max(s0, held.a)); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, cfg.hideDelay + 300, 0); }      // where the pointer has ended up
+    { layout(0, 0); float s0 = (len - restLength()) / 2; inside = held.d <= cfg.gap + barT + 2 && held.d >= 0 && held.a >= barA0 && held.a <= barA1; atA = held.a; atD = held.d; hot = -1; tracking = false; if (inside) hoverTo = hover = std::min(len - s0, std::max(s0, held.a)); if (cfg.mode == MODE_AUTOHIDE) leaveIn(cfg.hideDelay + 300); }      // where the pointer has ended up
     if (!cancel && g < 0) {
         if (cfg.puff) { puffStart(); puffDraw(.01f); } ShowWindow(ghost, SW_HIDE); rememberForUndo(); Item i = cfg.items[from]; cfg.items.erase(cfg.items.begin() + from);
         trayNote(L"Removed From The Dock", (i.title.empty() ? Str(i.type == IT_BIN ? L"The Recycle Bin" : i.type == IT_SEPARATOR ? L"The separator" : L"The shortcut") : i.title) + L" was removed. Right-click the dock and choose Undo Last Change to put it back."); changed(); onTop(smoke); return;
@@ -516,7 +530,7 @@ static LRESULT CALLBACK dockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (cfg.mode == MODE_DESKTOP && !inside) stack(HWND_TOP);
         layout(hover, zoomK); bool in = d <= cfg.gap + barT + zoomK * std::max(0, Z - S) + 2 && a >= barA0 && a <= barA1; float s0 = (len - restLength()) / 2;
         lastMouse = GetTickCount64(); atA = a; atD = d; if (in) { hoverTo = std::min(len - s0, std::max(s0, a)); if (!inside && zoomK < .03f) hover = hoverTo; } int was = hot; hot = in ? hitItem(a, d) : -1; if (hot >= 0 && cfg.items[hot].type == IT_SEPARATOR) hot = -1; (void)was; inside = in; animate(); return 0; }
-    case WM_MOUSELEAVE: tracking = false; inside = false; hot = -1; animate(); if (cfg.mode == MODE_AUTOHIDE) SetTimer(hMain, T_LEAVE, std::max(10, cfg.hideDelay), 0); if (cfg.mode == MODE_DESKTOP) stack(HWND_BOTTOM); return 0;
+    case WM_MOUSELEAVE: tracking = false; inside = false; hot = -1; animate(); if (cfg.mode == MODE_AUTOHIDE) leaveIn(std::max(10, cfg.hideDelay)); if (cfg.mode == MODE_DESKTOP) stack(HWND_BOTTOM); return 0;
     case WM_LBUTTONDOWN: toAD(p, a, d); press = hitItem(a, d); pressAt = p; if (press >= 0) SetCapture(h); dockRedraw(); return 0;
     case WM_LBUTTONUP: { int was = press; bool dr = dragging >= 0; if (dr) dragEnd(false); press = -1; if (GetCapture() == h) ReleaseCapture(); toAD(p, a, d); dockRedraw(); if (!dr && was >= 0 && was < (int)cfg.items.size() && cfg.locked && offDock(d)) { lockedDrag(was); return 0; } if (!dr && was >= 0 && hitItem(a, d) == was) { if (cfg.bounce) { cfg.items[was].hopAt = nowMs(); animate(); } launch(cfg.items[was], (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)); } return 0; }
     case WM_CAPTURECHANGED: if (dragging >= 0) dragEnd(true); press = -1; return 0;
@@ -543,7 +557,7 @@ bool dockMessage(UINT m, WPARAM w, LPARAM l) {
         return true;
     case WM_TIMER:
         if (w == T_SHOW) { KillTimer(hMain, T_SHOW); waiting = false; POINT p; GetCursorPos(&p); RECT r; GetWindowRect(strip, &r); InflateRect(&r, 1, 1); if (PtInRect(&r, p) && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) dockReveal(false); return true; }
-        if (w == T_LEAVE) { KillTimer(hMain, T_LEAVE); if (cfg.mode != MODE_AUTOHIDE || hold || dragging >= 0 || !shown || testMode) return true; if (hopping()) { SetTimer(hMain, T_LEAVE, 100, 0); return true; } if (cursorIn()) { if (!tracking) SetTimer(hMain, T_LEAVE, 300, 0); return true; } hideDock(false); return true; }
+        if (w == T_LEAVE) { KillTimer(hMain, T_LEAVE); leaving = false; if (cfg.mode != MODE_AUTOHIDE || hold || dragging >= 0 || !shown || testMode) return true; if (hopping()) { leaveIn(100); return true; } if (cursorIn()) { if (!tracking) leaveIn(300); return true; } hideDock(false); return true; }
         if (w == T_RETRY) { KillTimer(hMain, T_RETRY); dockReloadIcons(); return true; } if (w == T_BIN) { KillTimer(hMain, T_BIN); checkBin(); return true; } if (w == T_RUN) { if (shown) checkRunning(); return true; }
     }
     return false;

@@ -108,6 +108,7 @@ struct Config {
     bool fenceMatch = true, fenceOutline = true; Glass fenceGlass; int fenceHead = HEAD_BAR, fenceAlign = 1;     // match: use the dock's glass; align: 0 left, 1 centre, 2 right
     TextLook fenceTitle{ L"", 13, 600 }, fenceNames;
     std::vector<Fence> fence; std::vector<LooseIcon> loose; std::vector<FenceLayout> layouts;
+    bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinRows = true, skinInside = true; Str skinStart; bool skinSaid = false; Str skin = L"xp-blue"; std::vector<Str> skinSkip, skinJust;      // window skins: which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on
 };
 
 struct Accent { UINT32 accent, ink, logo; };        // as shown on the dark windows: the colour, text on it, the logo's bolt
@@ -145,7 +146,7 @@ bool sameFolder(Str a, Str b);
 // importod.cpp
 Str findObjectDock();
 bool importObjectDock(const Str& file, Config& out, Str& report);
-Str importIcons(const std::vector<Str>& paths, const Str& setName);   // copies into the data folder, returns a report
+Str iconLibOf(const Str& dir, bool imageres);                     // iconsets.cpp: the copy of imageres.dll or shell32.dll in a set
 std::vector<Str> iconSets();
 Str iconSetDir(const Str& name);
 struct WindowsIcon { int im, sh; const wchar_t* name; }; extern const WindowsIcon windowsIcons[]; extern const int windowsIconCount;       // its numbers in imageres.dll and shell32.dll
@@ -239,6 +240,17 @@ void fencesPutBack(HWND owner);                     // Explorer's own icon posit
 void fencesSaveIcons(HWND owner);
 void fencesImported(HWND owner, const std::vector<Fence>&, bool add);
 
+// skins.cpp: window skins, on other programs' windows
+void skinsApply();                                  // the settings changed
+void skinsStop();
+void skinsTurn(bool on);
+void skinsWallpaper();
+bool skinsMessage(UINT, WPARAM, LPARAM);            // hMain's messages that are for them
+int skinBarTop(HMONITOR, int& windows);             // where the skinned taskbar begins when it is shorter than Windows' own, or 0
+bool skinsArg(PWSTR* a, int n, int& code);          // true when this run was the helper
+bool desktopPicture(Pix&, POINT& at);               // fences.cpp: the wallpaper at a quarter size. Background threads only
+bool encodePng(const Pix&, std::string&, size_t most = 512 << 10);           // setups.cpp
+
 // setups.cpp: saved setups, and the files that carry them to another PC
 enum { SP_ICONS = 1, SP_LOOK = 2, SP_DOCK = 4, SP_FENCES = 8, SP_ALL = 15, SP_THEMES = 16 };       // the last: a list of themes, only in exported files
 struct SavedSetup { Str name, when, file; int parts = 0; bool imported = false, damaged = false; Config c; };
@@ -271,6 +283,7 @@ void importStardockFences(HWND owner);
 
 // main.cpp
 void darkMenus();
+void taskbarIcon(HWND); void taskbarApart(HWND, bool on);                                      // gives a window the logo that shows up on the taskbar, white or black
 void trayNote(const Str& title, const Str& text, int page = -1);      // page: the settings page a click on it opens
 void dockMenu(POINT);
 bool startsWithWindows();

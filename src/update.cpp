@@ -7,6 +7,7 @@
 // the old exe is put back and started again. Settings aren't part of any of this; what happened is noted in update.ini beside them.
 #include "common.h"
 #include "version.h"
+#include "skins.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
@@ -119,7 +120,7 @@ static void look(Result& x) {
     for (auto& a : j["assets"].v) { Str u = wide(a["browser_download_url"].s); if (!starts(u, testRoot.empty() ? ASSETS : testRoot)) continue; if (a["name"].s == "StormDock.exe") { k.url = u; k.size = a["size"].n > 0 && a["size"].n < 1e9 ? (size_t)a["size"].n : 0; k.sha = wide(a["digest"].s); } else if (a["name"].s == "StormDock.exe.sig") k.sigUrl = u; }
 }
 
-static Str sha256(const void* p, size_t n) {
+Str sha256(const void* p, size_t n) {
     BYTE h[32]; if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, 0, 0, (PUCHAR)p, (ULONG)n, h, 32)) return L""; Str o; wchar_t b[3]; for (BYTE v : h) { swprintf_s(b, L"%02x", v); o += b; } return o;
 }
 static std::vector<BYTE> from64(const std::string& s) { DWORD n = 0; std::vector<BYTE> v; if (s.empty() || !CryptStringToBinaryA(s.c_str(), (DWORD)s.size(), CRYPT_STRING_BASE64, 0, &n, 0, 0)) return v; v.resize(n); CryptStringToBinaryA(s.c_str(), (DWORD)s.size(), CRYPT_STRING_BASE64, v.data(), &n, 0, 0); return v; }
@@ -139,6 +140,7 @@ static HKEY installed(REGSAM how) {
     HKEY k; if (RegOpenKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7C1E5B0A-2F64-4D39-A8B1-53D6E90F4C27}_is1", 0, KEY_QUERY_VALUE | how, &k)) return 0;
     wchar_t b[1024]; DWORD n = sizeof b; Str at; if (!RegGetValue(k, 0, L"InstallLocation", RRF_RT_REG_SZ, 0, b, &n)) at = b; while (!at.empty() && at.back() == L'\\') at.pop_back(); if (!at.empty() && !_wcsicmp(at.c_str(), folder().c_str())) return k; RegCloseKey(k); return 0;
 }
+bool installedHere() { HKEY k = installed(0); if (k) RegCloseKey(k); return k != 0; }
 static void noteVersion() {         // the installer wrote its own version there, and an update since then has changed it
     HKEY k = installed(KEY_SET_VALUE); if (!k) return; wchar_t b[64]; DWORD n = sizeof b, a = VER_A, i = VER_B; if (RegGetValue(k, 0, L"DisplayVersion", RRF_RT_REG_SZ, 0, b, &n) || wcscmp(b, appVersion)) {
         RegSetValueEx(k, L"DisplayVersion", 0, REG_SZ, (const BYTE*)appVersion, (DWORD)(wcslen(appVersion) + 1) * 2); for (auto v : { L"VersionMajor", L"MajorVersion" }) RegSetValueEx(k, v, 0, REG_DWORD, (BYTE*)&a, 4); for (auto v : { L"VersionMinor", L"MinorVersion" }) RegSetValueEx(k, v, 0, REG_DWORD, (BYTE*)&i, 4);
@@ -216,7 +218,7 @@ bool updateArg(PWSTR* a, int n, int& i) {
 void updateStart() {
     noteVersion();
     WNDCLASS c{}; c.lpfnWndProc = upProc; c.hInstance = hInst; c.lpszClassName = L"StormDockUpdate"; RegisterClass(&c); hUp = CreateWindowEx(0, L"StormDockUpdate", 0, 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hInst, 0); bool test = !testRoot.empty();
-    failedBefore = recall(L"Failed"); if (!healthName.empty()) { health = OpenEvent(EVENT_MODIFY_STATE, FALSE, healthName.c_str()); SetTimer(hUp, 2, 3000, 0); } if (healthName.empty()) DeleteFile(beside(L"new").c_str()), DeleteFile(beside(L"failed").c_str());       // left by a download that was interrupted
+    failedBefore = recall(L"Failed"); if (!healthName.empty()) { health = OpenEvent(EVENT_MODIFY_STATE, FALSE, healthName.c_str()); SetTimer(hUp, 2, 3000, 0); } if (healthName.empty()) DeleteFile(beside(L"new").c_str()), DeleteFile(beside(L"failed").c_str()), skinsTidyParts();       // left by a download that was interrupted, and by older versions. Not just after an update: the old version may have to come back
     nextCheck = GetTickCount64() + (test ? 2000 : 60000); if (!testMode || test) SetCoalescableTimer(hUp, 1, test ? 1000 : 60000, 0, test ? 0 : 20000);       // other test copies don't look by themselves
     if (!failedNow.empty()) { problem = L"StormDock " + failedNow + L" didn't start properly, so " + appVersion + L" was put back. Your settings weren't touched."; if (!showPage) tell(L"StormDock " + failedNow + L" Didn't Start", Str(L"You're still on ") + appVersion + L", and your settings weren't touched."); }
     else if (!cameFrom.empty() && !showPage) tell(L"StormDock Was Updated", Str(L"You now have ") + appVersion + L". Click here to see what's new."); if (showPage) { openSettings(5); if (failedNow.empty()) updateCheck(); }

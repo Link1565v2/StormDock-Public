@@ -1,4 +1,5 @@
 // Settings: one readable text file, written safely, with a dated copy kept after every change.
+#include "iconsets.h"
 #include "common.h"
 #include <mutex>
 
@@ -59,6 +60,9 @@ Str toText(const Config& c) {
         o += L"\r\n[Fences]\r\n" + look;
         fenceText(o, c.fence, c.loose); for (auto& l : c.layouts) { o += L"\r\n[FenceLayout]\r\n"; s(L"Name", l.name); s(L"Saved", l.when); fenceText(o, l.fences, l.loose); }
     }
+    Config none; if (c.skins || c.skin != none.skin || c.skinOthers != 2 || !c.skinBar || c.skinBarTall || !c.skinRows || !c.skinInside || !c.skinStart.empty() || c.skinOnly || !c.skinSkip.empty() || !c.skinJust.empty()) {      // nothing here until window skins are first used
+        o += L"\r\n[WindowSkins]\r\n"; n(L"On", c.skins); s(L"Skin", c.skin); n(L"SelfDrawn", c.skinOthers); n(L"Taskbar", c.skinBar); if (c.skinBarTall) n(L"TaskbarAsTall", 1); if (!c.skinRows) n(L"Toolbars", 0); if (!c.skinInside) n(L"InsideExplorer", 0); if (!c.skinStart.empty()) s(L"StartButton", c.skinStart); n(L"OnlyChosen", c.skinOnly); for (auto& k : c.skinSkip) s(L"Skip", k); for (auto& k : c.skinJust) s(L"Use", k);
+    }
     return o + L"\r\n[End]\r\nItems=" + num((int)c.items.size()) + L"\r\nFences=" + num((int)c.fence.size()) + L"\r\nLayouts=" + num((int)c.layouts.size()) + L"\r\nThemes=" + num((int)c.themes.size()) + L"\r\n";
 }
 
@@ -113,12 +117,14 @@ bool fromText(const Str& t, Config& out) {
             if (k == L"Id") f.id = n; else if (k == L"Title") f.title = v; else if (k == L"Folder") f.folder = v; else if (k == L"Screen") f.screen = v; else if (k == L"X") f.x = lim(-20000, 20000); else if (k == L"Y") f.y = lim(-20000, 20000); else if (k == L"Width") f.w = lim(100, 8000); else if (k == L"Height") f.h = lim(80, 8000);
             else if (k == L"RolledUp") f.rolled = n != 0; else if (k == L"Colour") f.colour = n < 0 ? -1 : n & 0xFFFFFF; else if (k == L"Theme") f.theme = n; else if (k == L"Opacity") f.opacity = n == 45 ? -1 : lim(-1, 100); else if (k == L"Sort") f.sort = lim(0, 3); else if (k == L"Rules") f.rules = lim(0, 511); else if (k == L"Match") f.match = v; else if (k == L"Icon") f.items.push_back(v);
         } else if (sec == L"[LooseIcon]") { LooseIcon& l = (c.layouts.empty() ? c.loose : c.layouts.back().loose).back(); if (k == L"Path") l.path = v; else if (k == L"Screen") l.screen = v; else if (k == L"X") l.x = n; else if (k == L"Y") l.y = n; }
-        else if (sec == L"[End]") { if (k == L"Items") end = n; else if (k == L"Fences") endF = n; else if (k == L"Layouts") endL = n; else if (k == L"Themes") endT = n; }
+        else if (sec == L"[WindowSkins]") {
+            c.skinSaid = true;             if (k == L"On") c.skins = n != 0; else if (k == L"Skin") c.skin = v.substr(0, 80); else if (k == L"SelfDrawn") c.skinOthers = std::min(2, std::max(0, (int)n)); else if (k == L"Taskbar") c.skinBar = n != 0; else if (k == L"TaskbarAsTall") c.skinBarTall = n != 0; else if (k == L"Toolbars") c.skinRows = n != 0; else if (k == L"InsideExplorer") c.skinInside = n != 0; else if (k == L"StartButton") c.skinStart = v; else if (k == L"ColourOthers") c.skinOthers = n ? 2 : 0; else if (k == L"OnlyChosen") c.skinOnly = n != 0; else if (k == L"Skip" || k == L"Use") { auto& x = k == L"Skip" ? c.skinSkip : c.skinJust; if (x.size() < 400 && v.size() < 64) { CharLowerBuff(&v[0], (DWORD)v.size()); x.push_back(v); } }
+        } else if (sec == L"[End]") { if (k == L"Items") end = n; else if (k == L"Fences") endF = n; else if (k == L"Layouts") endL = n; else if (k == L"Themes") endT = n; }
     }
     if (end != (int)c.items.size() || endF >= 0 && endF != (int)c.fence.size() || endL >= 0 && endL != (int)c.layouts.size() || endT >= 0 && endT != (int)c.themes.size()) return false;      // cut short or damaged; versions before fences don't have the last two
     for (auto* v : { &c.fence }) for (size_t i = 0; i < v->size(); i++) for (size_t j = 0; j < i; j++) if ((*v)[i].id == (*v)[j].id || !(*v)[i].id) { int top = 0; for (auto& f : *v) top = std::max(top, f.id); (*v)[i].id = top + 1; break; }
     for (auto& f : c.fence) if (!f.id) { int top = 0; for (auto& g : c.fence) top = std::max(top, g.id); f.id = top + 1; }
-    themeNumbers(c); out = c; return true;
+    themeNumbers(c); iconsFollow(c); out = c; return true;
 }
 
 bool readTextFile(const Str& path, Str& out, DWORD most) {
