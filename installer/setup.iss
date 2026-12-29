@@ -485,7 +485,7 @@ end;
 
 function HasBackups(Dir: String): Boolean;
 begin
-  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Windows Icons', '* ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock') or AnyLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin');
+  Result := AnyLike(Dir, 'StormDock ????-??-?? ??-??-??-???.ini') or AnyLike(Dir + '\Desktop Icons', 'Icons ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Windows Icons', '* ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Windows Sounds', '* ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Windows Cursors', '* ????-??-?? ??-??-??.txt') or AnyLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???*.stormdock') or AnyLike(Dir + '\Window Skins', '* ????-??-?? ??-??-??-???.stormskin');
 end;
 
 // A folder of their own, not loose among other things.
@@ -778,10 +778,10 @@ begin
     Place(Form, Head, 'What Should Be Kept?', ScaleX(20), W, Y);
     Y := Y + ScaleY(8);
     Text := TNewStaticText.Create(Form);
-    Place(Form, Text, 'StormDock closes, and your desktop and Windows'' icons go back to how they were if you use fences or System Icons. Your settings, saved setups, imported icons and backups stay on this PC, ready if you install it again, unless you tick them here.', ScaleX(20), W, Y);
+    Place(Form, Text, 'StormDock closes, and your desktop and Windows'' icons, sounds and cursors go back to how they were if you changed them. Your settings, saved setups, imported packs and backups stay on this PC, ready if you install it again, unless you tick them here.', ScaleX(20), W, Y);
     Y := Y + ScaleY(14);
     Settings := TNewCheckBox.Create(Form);
-    Tick(Form, Settings, 'Also delete my settings, saved setups and imported icons', W, Y);
+    Tick(Form, Settings, 'Also delete my settings, saved setups and imported packs', W, Y);
     Note1 := TNewStaticText.Create(Form);
     Place(Form, Note1, ExpandConstant('{userappdata}\StormDock'), ScaleX(38), W, Y);
     Y := Y + ScaleY(12);
@@ -872,6 +872,12 @@ begin
   DeleteLike(Dir + '\Windows Icons', 'First ????-??-?? ??-??-??.txt*');
   DeleteLike(Dir + '\Windows Icons', 'Icons ????-??-?? ??-??-??.txt*');
   RemoveDir(Dir + '\Windows Icons');
+  DeleteLike(Dir + '\Windows Sounds', 'First ????-??-?? ??-??-??.txt*');
+  DeleteLike(Dir + '\Windows Sounds', 'Sounds ????-??-?? ??-??-??.txt*');
+  RemoveDir(Dir + '\Windows Sounds');
+  DeleteLike(Dir + '\Windows Cursors', 'First ????-??-?? ??-??-??.txt*');
+  DeleteLike(Dir + '\Windows Cursors', 'Cursors ????-??-?? ??-??-??.txt*');
+  RemoveDir(Dir + '\Windows Cursors');
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-???.stormdock*');
   DeleteLike(Dir + '\Saved Setups', '* ????-??-?? ??-??-??-??? (Deleted).stormdock*');
   RemoveDir(Dir + '\Saved Setups');
@@ -910,6 +916,36 @@ begin
     Log('Windows'' icons, from the .reg file: ' + IntToStr(Code));
 end;
 
+// The same for Windows' sounds and cursors.
+function SenseState(What: String): String;
+begin
+  Result := ExpandConstant('{localappdata}\StormDock Windows ') + What;
+end;
+
+procedure PutSensesBack(What: String);
+var
+  Reg: String;
+  Code: Integer;
+begin
+  if UsualRunning or not DirExists(SenseState(What)) then Exit;
+  Reg := SenseState(What) + '\Put Back What I Had.reg';
+  if Exec(ExpandConstant('{app}\StormDock.exe'), '--windows-' + Lowercase(What) + ' uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code) and ((Code = 0) or (Code = 1)) then
+    Log('Windows'' ' + What + ': ' + IntToStr(Code))
+  else if FileExists(Reg) and Exec(ExpandConstant('{sys}\reg.exe'), 'import "' + Reg + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Windows'' ' + What + ', from the .reg file: ' + IntToStr(Code));
+end;
+
+procedure RemoveSenses(Dir, What: String);
+begin
+  DelTree(Dir + '\' + What, True, True, True);
+  if not DirExists(SenseState(What) + '\In Use') then begin
+    DeleteLike(SenseState(What), '*.txt*');
+    DeleteLike(SenseState(What), 'Put Back *.reg*');
+    DeleteLike(SenseState(What), 'Sign In.wav');
+    RemoveDir(SenseState(What));
+  end;
+end;
+
 procedure RemoveData;
 var
   Dir: String;
@@ -920,6 +956,8 @@ begin
     DeleteLike(Dir, 'update.ini');
     DelTree(Dir + '\Icon Sets', True, True, True);
     DelTree(Dir + '\System Icons', True, True, True);
+    RemoveSenses(Dir, 'Sounds');
+    RemoveSenses(Dir, 'Cursors');
     // (while Windows still uses an icon in there, the way back stays too)
     DeleteLike(IconState + '\Tray', '*.ico');
     RemoveDir(IconState + '\Tray');
@@ -955,6 +993,8 @@ begin
   if Step = usUninstall then begin
     ShowDesktopIcons;
     PutIconsBack;
+    PutSensesBack('Sounds');
+    PutSensesBack('Cursors');
     RemoveSkinParts;
     // Its own startup entry, not one for a copy kept somewhere else.
     if RegQueryStringValue(HKCU, RunKey, 'StormDock', S) and SameFile(RemoveQuotes(S), ExpandConstant('{app}\StormDock.exe')) then begin

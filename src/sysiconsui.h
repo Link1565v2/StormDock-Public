@@ -29,7 +29,7 @@ struct SysImportBox : IconBox {
         }
         if (stage == COPY) { progress(w->stop ? L"Stopping\u2026" : L"Adding The Pack\u2026", many(w->done) + L" of " + many(w->total), true); if (!w->stop && foot(0, L"Cancel")) { w->cancel(); again = true; } return; }
         if (!res) return; auto& r = *res; say(r.full ? L"The Drive Is Full" : r.added ? L"Icons Added" : L"Nothing Was Added", R(24, 18, W - 48, 30), C::text, f20.Get()); float y = 56; auto line = [&](const Str& s, UINT32 v = C::text) { say(s, R(24, y, W - 48, 22), v); y += 23; };
-        if (r.full) line(L"There wasn't room for the pack, so none of it was kept."); else if (r.added) line(manyOf(r.added, L"file was", L"files were") + L" added, in " + manyOf((int)r.packs.size(), L"pack", L"packs") + L". Nothing in Windows has changed yet."); if (r.empty) line(manyOf(r.empty, L"file held no icons, so it was left out.", L"files held no icons, so they were left out."), C::muted);
+        if (r.full) line(L"There wasn't room for the pack, so none of it was kept."); else if (r.added) line(manyOf(r.added, L"icon was", L"icons were") + L" added, in " + manyOf((int)r.packs.size(), L"pack", L"packs") + L". Nothing in Windows has changed yet."); if (r.empty) line(manyOf(r.empty, L"file held no icons, so it was left out.", L"files held no icons, so they were left out."), C::muted);
         if (!r.bad.empty()) { line(manyOf((int)r.bad.size(), L"couldn't be read as an icon, so it was left out:", L"couldn't be read as icons, so they were left out:"), C::bad); for (size_t i = 0; i < r.bad.size() && y < H - 90; i++) line(Str(L"    ") + PathFindFileName(r.bad[i].c_str()), C::muted); }
         if (foot(L"OK", 0) || key == VK_RETURN) close();
     }

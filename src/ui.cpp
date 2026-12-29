@@ -19,7 +19,7 @@ static const struct { const wchar_t* n; UINT32 c; } ACCENTS[] = { { L"Amber", C:
 
 struct Win {
     HWND h = 0; float k = 1; ComPtr<ID2D1DCRenderTarget> t; ComPtr<ID2D1SolidColorBrush> b; ComPtr<IDWriteTextFormat> f13, f13b, f20, f12;
-    float mx = -1, my = -1; bool down = false, pressed = false, released = false, dbl = false; int wheel = 0, key = 0, focus = -1, count = 0, active = -1; bool showFocus = false, again = false; float W = 0, H = 0;
+    float mx = -1, my = -1; bool down = false, pressed = false, released = false, dbl = false; int wheel = 0, key = 0, focus = -1, count = 0, active = -1; bool showFocus = false, again = false; HCURSOR hot = 0; float W = 0, H = 0;
     virtual ~Win() {} virtual void draw() = 0; virtual void closed() {} virtual LRESULT extra(UINT, WPARAM, LPARAM, bool& done) { done = false; return 0; }
     void redraw() { if (h) InvalidateRect(h, 0, FALSE); }
 
@@ -90,6 +90,7 @@ struct Win {
         switch (m) {
         case WM_PAINT: s->paint(); return 0; case WM_ERASEBKGND: return 1; case WM_SIZE: s->redraw(); return 0;
         case WM_MOUSEMOVE: { TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, h, 0 }; TrackMouseEvent(&t); s->mx = GET_X_LPARAM(l) / s->k; s->my = GET_Y_LPARAM(l) / s->k; s->redraw(); return 0; }
+        case WM_SETCURSOR: if (s->hot && LOWORD(l) == HTCLIENT) { SetCursor(s->hot); return TRUE; } break;
         case WM_MOUSELEAVE: if (!s->down) { s->mx = s->my = -1; s->redraw(); } return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: SetFocus(h); SetCapture(h); s->mx = GET_X_LPARAM(l) / s->k; s->my = GET_Y_LPARAM(l) / s->k; s->down = s->pressed = true; s->dbl = m == WM_LBUTTONDBLCLK; s->redraw(); UpdateWindow(h); return 0;
         case WM_LBUTTONUP: if (!s->down) return 0; s->mx = GET_X_LPARAM(l) / s->k; s->my = GET_Y_LPARAM(l) / s->k; s->down = false; s->released = true; ReleaseCapture(); s->redraw(); UpdateWindow(h); return 0;
@@ -154,6 +155,7 @@ bool askName(HWND owner, const Str& title, const Str& prompt, Str& v, std::funct
 #include "skinsui.h"
 #include "iconsui.h"
 #include "sysiconsui.h"
+#include "sensesui.h"
 
 // ---- icon picker ----
 static std::vector<Str> iconsIn(const Str& p) { std::vector<Str> specs; std::vector<Str> f; looseFiles(p, f); std::sort(f.begin(), f.end(), [](const Str& a, const Str& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; }); for (auto& x : f) if (isPicture(x)) specs.push_back(x); else if (isIconLibrary(x)) { int n = iconCount(x); for (int k = 0; k < n; k++) specs.push_back(x + L"," + std::to_wstring(k)); } return specs; }
@@ -278,10 +280,10 @@ struct Settings : Win {
         if (is != C::logo) {                            // the bolt is the only coloured part, so how coloured a dot is says how much of it is bolt
             is = C::logo; logo = plain; if (is != C::OWN) for (auto& q : logo.px) { double f = std::min(1., std::max(0., ((int)(q >> 16 & 255) - (int)(q & 255) - 8) / 208.)); if (f <= 0) continue; UINT32 o = q & 0xFF000000; for (int z = 0; z < 24; z += 8) o |= (UINT32)std::min((double)(q >> 24), std::max(0., (double)(q >> z & 255) + f * ((int)(is >> z & 255) - (int)(C::OWN >> z & 255)))) << z; q = o; }
         } pix(logo, 16, 16, 40); say(L"StormDock", R(66, 16, 100, 40), C::text, f13b.Get());
-        static const struct { const wchar_t* n; int id; } pg[] = { { L"Docks", 0 },{ L"Themes", 7 },{ L"Window Skins", 9 },{ L"Start Menu", 10 },{ L"Glass", 1 },{ L"Appearance", 4 },{ L"Icons", 2 },{ L"Fences", 6 },{ L"Saved Setups", 8 },{ L"Backups", 3 },{ L"Updates", 5 } }; for (int i = 0; i < 11; i++) { bool on = pg[i].id == page; auto r = R(10, 74 + i * 38.f, SW - 20, 34); bool g = hit(r); if (on) box(r, C::accent); else if (in(r)) box(r, 0xFFFFFF, 6, .06f); say(pg[i].n, R(22, 74 + i * 38.f, SW - 40, 34), on ? C::ink : C::text, on ? f13b.Get() : 0); if (g) { page = pg[i].id; scroll = 0; load(); } }
+        static const struct { const wchar_t* n; int id; } pg[] = { { L"Docks", 0 },{ L"Themes", 7 },{ L"Window Skins", 9 },{ L"Start Menu", 10 },{ L"Glass", 1 },{ L"Appearance", 4 },{ L"Icons", 2 },{ L"Sounds & Cursors", 11 },{ L"Fences", 6 },{ L"Saved Setups", 8 },{ L"Backups", 3 },{ L"Updates", 5 } }; for (int i = 0; i < 12; i++) { bool on = pg[i].id == page; auto r = R(10, 74 + i * 38.f, SW - 20, 34); bool g = hit(r); if (on) box(r, C::accent); else if (in(r)) box(r, 0xFFFFFF, 6, .06f); say(pg[i].n, R(22, 74 + i * 38.f, SW - 40, 34), on ? C::ink : C::text, on ? f13b.Get() : 0); if (g) { page = pg[i].id; scroll = 0; hot = 0; load(); } }
         bool imp = button(L"Import ObjectDock…", R(10, H - 84, SW - 20, 32)); if (button(L"Exit StormDock", R(10, H - 44, SW - 20, 32))) { PostMessage(hMain, WM_CLOSE, 0, 0); return; }
         float x = SW + 16, w = W - x - 16, y = 16, hw = (w - 16) / 2, x2 = x + hw + 16;
-        if (page == 0) dockPage(x, x2, y, w, hw); else if (page == 7) themePage(x, y, w); else if (page == 1) glassPage(x, x2, y, w, hw); else if (page == 4) lookPage(x, y, w); else if (page == 2) iconPage(x, y, w); else if (page == 5) updatePage(x, y, w); else if (page == 6) fencePage(x, x2, y, w, hw); else if (page == 8) setupPage(x, y, w); else if (page == 9) skinPage(x, y, w); else if (page == 10) startPage(x, y, w); else backupPage(x, y, w);
+        if (page == 0) dockPage(x, x2, y, w, hw); else if (page == 7) themePage(x, y, w); else if (page == 1) glassPage(x, x2, y, w, hw); else if (page == 4) lookPage(x, y, w); else if (page == 2) iconPage(x, y, w); else if (page == 5) updatePage(x, y, w); else if (page == 6) fencePage(x, x2, y, w, hw); else if (page == 8) setupPage(x, y, w); else if (page == 9) skinPage(x, y, w); else if (page == 10) startPage(x, y, w); else if (page == 11) sensePage(x, y, w); else backupPage(x, y, w);
         if (imp) { runImport(h, L""); load(); }
     }
     void everyDock(float x, float x2, float y, float hw) { if (toggle(L"Hardware Acceleration", L"Draws docks on the graphics card", x, y, hw, cfg.gpu)) commit(); if (toggle(L"Start With Windows", L"Docks, fences and the rest", x2, y, hw, startup)) { setStartWithWindows(startup); startup = startsWithWindows(); } }
@@ -382,7 +384,7 @@ struct Settings : Win {
     }
     struct WinPeek { ComPtr<ID2D1Bitmap> pic; int from = 0; }; std::map<int, WinPeek> winPeeks; Str winLook; int iconTab = 0;
     static Str keepLocal(const Str& spec) {         // a picture on another PC is copied in, so the dock never has to wait for that PC
-        if (netHost(expand(spec)).empty()) return spec; Str f = expand(spec), at; size_t c = f.rfind(L','); if (c != Str::npos && isIconLibrary(f.substr(0, c))) { at = f.substr(c); f.resize(c); } Str k = iconKeepOne(f, L"Chosen Icons"); return k.empty() ? k : k + at;
+        if (netHost(expand(spec)).empty()) return spec; Str f = expand(spec); int idx = 0; size_t c = f.rfind(L','); if (c != Str::npos && isIconLibrary(f.substr(0, c))) { idx = _wtoi(f.c_str() + c + 1); f.resize(c); } return isIconLibrary(f) ? iconKeepIcon(f, idx, L"Chosen Icons") : iconKeepOne(f, L"Chosen Icons");
     }
     void setWinIcon(int im, const Str& spec) { if (spec.empty()) cfg.winIcons.erase(im); else { Str v = spec; if (!netHost(expand(spec)).empty()) whileBusy(h, L"Copying the icon\u2026", [&] { v = keepLocal(spec); }); if (v.empty()) { ask(h, L"That Icon Can't Be Used", L"It couldn't be copied from the other PC. Nothing was changed.", { L"OK" }, true); return; } cfg.winIcons[im] = v; } commit(); dockReloadIcons(); fencesApply(); redraw(); }
     void windowsIconsPage(float x, float y, float w) {
@@ -402,6 +404,8 @@ struct Settings : Win {
         if (button(L"Import Icons\u2026", R(x, H - 44, 150, 32), false, true)) { importIconsMenu(h, [this](const Str& s) { load(); toShow = s; }); if (!toShow.empty()) { iconTab = 1; browse(); return; } } if (!cfg.winIcons.empty() && button(L"Reset All", R(x + w - 110, H - 44, 110, 32))) { cfg.winIcons.clear(); commit(); dockReloadIcons(); fencesApply(); }
         if (reset) setWinIcon(reset, L""); else if (pick) { auto c = cfg.winIcons.find(pick); openPicker(h, c == cfg.winIcons.end() ? L"" : c->second, [this, pick](const Str& s) { setWinIcon(pick, s); }); }
     }
+    SensePage senses[2] = { SensePage(SE_SOUNDS), SensePage(SE_CURSORS) }; int senseKind = 0;
+    void sensePage(float x, float y, float w) { int r = choice(x, y, w, { L"Sounds", L"Cursors" }, senseKind, 32); if (r >= 0) { senseKind = r; hot = 0; } senses[senseKind].draw(*this, x, y + 40, w); }
     SysPage sys; int iconKind = 0;                      // icons: StormDock's own, or Windows'
     Str toShow; void browse() { Str s = toShow; toShow.clear(); browseSet(h, s, [this] { load(); }); }
     void iconPage(float x, float y, float w) {
@@ -550,10 +554,10 @@ struct Settings : Win {
         if (wheel && mx > x) scroll -= wheel * .6f; if (key == VK_NEXT) scroll += vh; if (key == VK_PRIOR) scroll -= vh; scroll = std::min(std::max(0.f, tm.height - vh), std::max(0.f, scroll)); t->PushAxisAlignedClip(R(x, y, w, vh), D2D1_ANTIALIAS_MODE_ALIASED); t->DrawTextLayout({ x + 8, y - scroll }, l.Get(), c(C::text)); t->PopAxisAlignedClip();
         if (tm.height > vh) { float th = std::max(30.f, vh * vh / tm.height); box(R(x + w - 6, y + scroll / (tm.height - vh) * (vh - th), 5, th), 0x5A5A53, 3); }
     }
-    void closed() override { sys.end(); loader.end(); setsTicket++; setsRead = false; rows.clear(); sets.clear(); toShow.clear(); peeks.clear(); winPeeks.clear(); removing = false; ticked.clear(); }
+    void closed() override { hot = 0; for (auto& s : senses) s.end(); sys.end(); loader.end(); setsTicket++; setsRead = false; rows.clear(); sets.clear(); toShow.clear(); peeks.clear(); winPeeks.clear(); removing = false; ticked.clear(); }
 };
 static Settings settings;
-void openSettings(int page, int dock) { if (page == 12) { page = 2; settings.iconKind = 1; } settings.page = page;       // 12: Icons, on System Icons
+void openSettings(int page, int dock) { if (page == 13) page = 11; if (page == 12) { page = 2; settings.iconKind = 1; } settings.page = page;       // 12: Icons, on System Icons
     if (dock) settings.dockSel = dock; settings.load(); if (settings.h) { ShowWindow(settings.h, SW_RESTORE); SetForegroundWindow(settings.h); settings.redraw(); return; } settings.open(L"StormDock Settings", 780, 700, 0); settings.iconsLoad(); settings.show(); }
 static std::vector<SavedSetup> menuSetups;       // as they were when the menu opened
 void setupsMenu(HMENU m) {

@@ -25,6 +25,12 @@ struct IconImported {
 };
 IconImported iconImport(const IconImport&, IconWork&);
 void iconImportUndo(const IconImported&, IconWork&);
+Str packTemp(); void packTempDone(const Str& dir);      // packzip.cpp: a folder in Temp for one job
+struct IconsCut { std::vector<Str> made; int bad = 0; bool full = false; };
+IconsCut iconsCut(const Str& file, const std::function<Str(int at, const Str& id)>& where, IconWork&);         // the icons in a .dll or .exe as .ico files, for when the file itself isn't to be kept. where: the path for each
+Str iconCutName(const Str& lib, int at, const Str& id);  // "shell32.dll 005 (ID 5).ico"
+Str iconLibReal(const Str& file);                       // imageres.dll or shell32.dll if it's a copy of that, whatever it has been renamed to
+Str iconKeepIcon(const Str& lib, int idx, const Str& set);       // one icon out of a .dll or .exe. idx: below 0 its own number, else its place
 Str iconKeepOne(const Str& file, const Str& set);       // copies one file in, unless it's here already; the copy's path, or "" if it couldn't be
 
 struct IconUse { std::set<Str> files, sets; };          // lower case paths and set names that something uses

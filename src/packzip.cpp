@@ -18,13 +18,14 @@ static void clearTree(const Str& d, int deep = 0) {
         if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFile(p.c_str()); else if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT || deep > 60) RemoveDirectory(p.c_str()); else clearTree(p, deep + 1);
     } while (FindNextFile(h, &f)); FindClose(h); } RemoveDirectory(d.c_str());
 }
+void packClear(const Str& d) { clearTree(d); }
 static const wchar_t* const TEMP = L"StormDock Pack ";
 Str packTemp() { wchar_t t[MAX_PATH]; if (!GetTempPath(MAX_PATH, t)) return L""; for (int i = 0; i < 50; i++) { Str d = Str(t) + TEMP + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64() + i); if (CreateDirectory(d.c_str(), 0)) return d; } return L""; }
 void packTempDone(const Str& d) { if (Str(PathFindFileName(d.c_str())).compare(0, wcslen(TEMP), TEMP) == 0) clearTree(d); }       // (only ever one packTemp made)
 
 bool packOpen(const Str& file, const Str& dir, IconWork& w, Str& err) {
     const ULONGLONG MOST = 1ull << 30; const int FILES = 30000; ULONGLONG size = 0; int files = 0; auto fits = [&] { size = 0; files = 0; weigh(dir, size, files); w.done = files; return size < MOST && files < FILES; };
-    bool ok = tarRun(L"-xf \"" + file + L"\" -C \"" + dir + L"\"", dir, [&] { return !w.stop && fits(); }); if (w.stop) return false; if (!fits()) { err = L"There's more in it than an icon pack would have (over 1 GB or 30,000 files), so StormDock stopped."; return false; }
+    bool ok = tarRun(L"-xf \"" + file + L"\" -C \"" + dir + L"\"", dir, [&] { return !w.stop && fits(); }); if (w.stop) return false; if (!fits()) { err = L"There's more in it than a pack would have (over 1 GB or 30,000 files), so StormDock stopped."; return false; }
     if (!ok) err = L"Windows couldn't open it. It may be damaged, have a password, or be a kind this Windows doesn't know. Unpack it yourself, then use A Whole Folder."; return ok;
 }
 bool packZip(const Str& dir, const Str& to, Str& err) {

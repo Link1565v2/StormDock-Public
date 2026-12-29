@@ -2,6 +2,7 @@
 #include "iconsets.h"
 #include <bcrypt.h>
 #include <winver.h>
+#include <climits>
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "bcrypt.lib")
 
@@ -60,6 +61,19 @@ Str iconLibOf(const Str& dir, bool imageres) {
     std::vector<Str> v; for (auto p : { L"\\*.dll", L"\\*.mun", L"\\*.exe", L"\\*.icl" }) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((dir + p).c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue; do v.push_back(dir + L"\\" + f.cFileName); while (FindNextFile(h, &f)); FindClose(h); }
     std::sort(v.begin(), v.end(), byName); for (auto& f : v) if (libNamed(f, which) && iconCount(f) > 0) { got = f; break; } std::lock_guard<std::mutex> l(m); known[key] = { when, got }; return got;
 }
+Str iconLibReal(const Str& f) { return libNamed(f, L"imageres") ? L"imageres.dll" : libNamed(f, L"shell32") ? L"shell32.dll" : L""; }
+
+// ---- the icons out of a program or library ----
+Str iconCutName(const Str& lib, int at, const Str& id) { Str i = id; for (auto& c : i) if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'-'; if (i.size() > 40) i.resize(40); wchar_t n[16]; swprintf_s(n, L" %03d (", at + 1); return lib.substr(0, 110) + n + (i.empty() ? L"No ID" : L"ID " + i) + L").ico"; }
+static bool put(const Str& f, const std::string& b, bool& full) {
+    HANDLE h = CreateFile(deep(f).c_str(), GENERIC_WRITE, 0, 0, CREATE_NEW, 0, 0); DWORD n = 0, e = 0; if (h == INVALID_HANDLE_VALUE) return false; if (!WriteFile(h, b.data(), (DWORD)b.size(), &n, 0) || n != b.size()) e = GetLastError(); CloseHandle(h); if (n == b.size()) return true; full |= e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL; DeleteFile(deep(f).c_str()); return false;
+}
+IconsCut iconsCut(const Str& lib, const std::function<Str(int, const Str&)>& where, IconWork& w) {
+    IconsCut r; iconsOut(lib, [&](int at, const Str& id, const std::string& ico) {
+        Str to = where(at, id); if (to.empty()) return !w.stop; Pix p; if (!ico.empty() && put(to, ico, r.full)) { if (loadIconFile(to, 32, p)) { r.made.push_back(to); return !w.stop; } DeleteFile(deep(to).c_str()); } if (r.full) return false;
+        std::string png, o; Pix q; if (loadIconFile(lib + L"," + num(at), 48, q) && encodePng(q, png, 4 << 20)) { DWORD z = (DWORD)png.size(), a = 22; BYTE s = 48; o.assign("\0\0\1\0\1\0", 6); o += (char)s; o += (char)s; o.append("\0\0\1\0\x20\0", 6); o.append((char*)&z, 4); o.append((char*)&a, 4); o += png; if (put(to, o, r.full)) { r.made.push_back(to); return !w.stop; } r.bad++; } return !w.stop && !r.full;       // Windows can draw it but it isn't usual enough for an .ico: the drawing is kept instead
+    }); return r;
+}
 static bool numbered(const Str& f) {
     Str n = lower(leaf(f)); for (auto w : { L"imageres_", L"shell32_" }) { size_t z = wcslen(w); if (!n.compare(0, z, w) && n.size() > z + 4 && !n.compare(n.size() - 4, 4, L".ico") && n.find_first_not_of(L"0123456789", z) == n.size() - 4) return true; } return isIconLibrary(f) && (libNamed(f, L"imageres") || libNamed(f, L"shell32"));
 }
@@ -110,10 +124,16 @@ static bool cameFrom(const Str& set, const FoundFolder& d) {        // a set fro
     do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (isPicture(f.cFileName) || isIconLibrary(f.cFileName))) { auto i = n.find(lower(f.cFileName)); ok = i != n.end() && sizeOf(i->second) == ((ULONGLONG)f.nFileSizeHigh << 32 | f.nFileSizeLow); } while (ok && FindNextFile(h, &f)); FindClose(h); return ok;
 }
 IconImported iconImport(const IconImport& in, IconWork& w) {
-    IconImported r; w.done = 0; w.total = in.found.files; w.at(L"Looking at the icons you have\u2026"); Library lib; lib.read(w, false); std::set<Str> taken; std::map<size_t, Str> goes; auto& dirs = in.found.dirs; Str group = tidy(in.name); int places = 0; for (auto& d : dirs) if (!d.files.empty()) places++;
+    IconImported r; w.done = 0; w.total = in.found.files; w.at(L"Looking at the icons you have\u2026"); Library lib; lib.read(w, false); std::set<Str> taken; std::map<size_t, Str> goes; auto dirs = in.found.dirs; Str group = tidy(in.name); int places = 0;
+    // Programs and libraries aren't kept: their icons are taken out first, into Temp, and those go in like any others
+    std::map<Str, Str> cameOut; Str temp; int libs = 0; for (auto& d : dirs) { std::vector<Str> all; for (auto& f : d.files) {
+        if (!isIconLibrary(f)) { all.push_back(f); continue; } if (w.stop || r.full) break; libs++; w.at((d.rel.empty() ? Str() : d.rel + L"\\") + leaf(f)); w.done++; bool win = !iconLibReal(f).empty(); std::string h; auto v = lib.alike(sizeOf(f), f, h, &w.stop); Str have; for (auto& k : v) if (same(setOf(k), group) || sameFolder(iconSetInfo(setOf(k)).from, d.path)) have = k; if (have.empty() && !v.empty() && !win && !in.doubles) have = v[0]; if (!have.empty()) { r.skipped.push_back({ f, have }); continue; }       // whole ones from before StormDock did this
+        if (iconCount(f) == 0) { r.empty++; continue; } if (temp.empty() && (temp = packTemp()).empty()) { r.badFiles.push_back(f); continue; } Str to = temp + L"\\" + num(libs), n = leaf(f), real = iconLibReal(f), short_ = lower(real.substr(0, real.find(L'.'))); if (n.size() > 4 && same(n.substr(n.size() - 4), L".mun")) n.resize(n.size() - 4); CreateDirectory(to.c_str(), 0);
+        IconsCut c = iconsCut(f, [&](int at, const Str& id) { return to + L"\\" + (!short_.empty() && !id.empty() && id.find_first_not_of(L"0123456789") == Str::npos ? short_ + L"_" + id + L".ico" : iconCutName(n, at, id)); }, w); r.full |= c.full; if (c.bad) r.badFiles.push_back(f); for (size_t i = 0; i < c.made.size(); i++) { cameOut[c.made[i]] = f + L" \u203A " + leaf(c.made[i]); all.push_back(c.made[i]); }
+    } d.files = all; } if (r.full) w.stop = true; w.total = libs; for (auto& d : dirs) w.total += (int)d.files.size(); for (auto& d : dirs) if (!d.files.empty()) places++;
     auto setFor = [&](const FoundFolder& d) {
         if (!in.each) return group; Str rel = d.rel; for (size_t p = 0; (p = rel.find(L'\\', p)) != Str::npos; ) rel.replace(p, 1, L" - "); Str base = d.rel.empty() ? group : tidy(rel);
-        for (int n = 0;; n++) { Str s = !n ? base : base + L" (" + (n == 1 && !same(base, group) ? group : num(std::max(2, n))) + L")"; if (s.size() > 120) s.resize(120); if (taken.count(lower(s))) continue; if (PathIsDirectory(iconSetDir(s).c_str())) { SetInfo i = iconSetInfo(s); if (i.from.empty() ? !cameFrom(s, d) : !sameFolder(i.from, d.path)) continue; } return s; }      // the same folder again goes on with the set it had; another folder of that name gets its own
+        for (int n = 0;; n++) { Str s = !n ? base : base + L" (" + (n == 1 && !same(base, group) ? group : num(std::max(2, n))) + L")"; if (s.size() > 120) s.resize(120); if (taken.count(lower(s))) continue; if (PathIsDirectory(iconSetDir(s).c_str())) { SetInfo i = iconSetInfo(s); if (i.from.empty() ? !cameFrom(s, in.found.dirs[&d - dirs.data()]) : !sameFolder(i.from, d.path)) continue; } return s; }      // the same folder again goes on with the set it had; another folder of that name gets its own
     };
     // The chosen folder's own icons first, then its subfolders. Sets that replace Windows' own icons go before both, as they need every file whatever else has it.
     std::vector<size_t> order; std::vector<bool> style(dirs.size()); std::set<Str> styles, whole; for (size_t i = 0; i < dirs.size() && !w.stop; i++) { if (dirs[i].files.empty()) continue; goes[i] = setFor(dirs[i]); Str g = lower(goes[i]); if (in.each) taken.insert(g); if (iconSetIsStyle(goes[i])) styles.insert(g), whole.insert(g); for (auto& f : dirs[i].files) if (styles.count(g) || w.stop) break; else if (styleKey(f)) styles.insert(g); } for (size_t i = 0; i < dirs.size(); i++) style[i] = goes.count(i) && styles.count(lower(goes[i])); for (int s = 1; s >= 0; s--) for (size_t i = 0; i < dirs.size(); i++) if (style[i] == (s != 0)) order.push_back(i);
@@ -128,7 +148,7 @@ IconImported iconImport(const IconImport& in, IconWork& w) {
         for (auto& f : d.files) {
             if (w.stop) break; w.at((d.rel.empty() ? Str() : d.rel + L"\\") + leaf(f)); ULONGLONG z = sizeOf(f); if (z == ~0ull) { r.badFiles.push_back(f); w.done++; continue; } std::string h = hashes[f]; auto v = lib.alike(z, f, h, &w.stop); if (w.stop) break; Str have; bool must = style[at] && !t.names.count(lower(leaf(f))) && numbered(f);       // with that name taken it couldn't be found by its number anyway
             for (auto& k : v) if (same(k, t.dir + L"\\" + leaf(f))) have = k; if (have.empty() && !v.empty() && !in.doubles) { if (!must) { have = v[0]; for (auto& k : v) if (same(setOf(k), t.set)) have = k; } else if (!twin.empty()) { for (auto& k : v) if (same(setOf(k), twin)) have = k; } }
-            if (!have.empty()) { r.skipped.push_back({ f, have }); w.done++; continue; } if (isIconLibrary(f) && iconCount(f) == 0) { r.empty++; w.done++; continue; }
+            if (!have.empty()) { r.skipped.push_back({ f, have }); w.done++; continue; }
             Pix p; bool far_ = f.size() >= 240; if (!far_ && isPicture(f) && !loadIconFile(f, 32, p)) { r.badFiles.push_back(f); w.done++; continue; }       // the original is read, not the copy: virus scanners go over a new file again when it's opened
             Str to; int e = copyIn(f, t, w, to); if (e == 2) break; if (e == 3) { r.full = r.stopped = true; w.done++; break; } if (e) { r.badFiles.push_back(f); w.done++; continue; }
             if (far_ && isPicture(to) && !loadIconFile(to, 32, p)) { DeleteFile(to.c_str()); t.names.erase(lower(leaf(to))); r.badFiles.push_back(f); w.done++; continue; }
@@ -137,12 +157,16 @@ IconImported iconImport(const IconImport& in, IconWork& w) {
         bool there = PathIsDirectory(t.dir.c_str()) != 0; if (there && t.fresh && RemoveDirectory(t.dir.c_str())) there = false; else if (there && t.fresh && std::find(r.madeSets.begin(), r.madeSets.end(), t.set) == r.madeSets.end()) r.madeSets.push_back(t.set);
         if (there && in.each) { SetInfo old = iconSetInfo(t.set); if (std::find(r.madeSets.begin(), r.madeSets.end(), t.set) == r.madeSets.end()) r.oldInfo.push_back({ t.set, old }); putInfo(t.set, { group, d.rel.empty() ? group : d.rel, d.path, d.rel.empty() }); } if (w.stop || r.full) break;
     }
+    if (!temp.empty()) packTempDone(temp); for (auto& b : r.badFiles) if (cameOut.count(b)) b = cameOut[b]; for (auto& s : r.skipped) if (cameOut.count(s.first)) s.first = cameOut[s.first];
     r.stopped = r.stopped || w.stop; for (int pass = 0; pass < 2 && r.show.empty(); pass++) for (size_t i = 0; i < dirs.size() && r.show.empty(); i++) if (goes.count(i) && PathIsDirectory(iconSetDir(goes[i]).c_str())) { if (pass) r.show = goes[i]; else for (auto& m : r.made) if (same(setOf(m), goes[i])) { r.show = goes[i]; break; } }
     if (r.show.empty() && !r.skipped.empty()) r.show = setOf(r.skipped[0].second); return r;
 }
 void iconImportUndo(const IconImported& r, IconWork& w) {
     w.done = 0; w.total = (int)r.made.size(); for (auto& f : r.made) { DeleteFile(deep(f).c_str()); w.done++; } for (auto& s : r.madeSets) { DeleteFile((iconSetDir(s) + INFO).c_str()); RemoveDirectory(iconSetDir(s).c_str()); }
     for (auto& i : r.oldInfo) if (i.second.group.empty() && i.second.from.empty()) DeleteFile((iconSetDir(i.first) + INFO).c_str()); else putInfo(i.first, i.second);
+}
+Str iconKeepIcon(const Str& lib, int idx, const Str& set) {
+    Str f = iconsOf(lib), t = packTemp(), n = leaf(f), r; if (t.empty()) return L""; if (n.size() > 4 && same(n.substr(n.size() - 4), L".mun")) n.resize(n.size() - 4); IconWork w; IconsCut c = iconsCut(f, [&](int at, const Str& id) { return idx < 0 ? id == num(-idx) ? t + L"\\" + iconCutName(n, at, id) : Str() : at == idx ? t + L"\\" + iconCutName(n, at, id) : Str(); }, w); if (!c.made.empty()) r = iconKeepOne(c.made[0], set); packTempDone(t); return r;
 }
 Str iconKeepOne(const Str& f, const Str& set) {
     Str from = iconsOf(f); IconWork w; Library lib; lib.read(w, false); std::string h; auto v = lib.alike(sizeOf(from), from, h, 0); if (!v.empty()) return v[0]; Taking t; t.begin(set); Str to; return copyIn(from, t, w, to) ? Str() : to;

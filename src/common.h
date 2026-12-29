@@ -177,6 +177,7 @@ bool sameFolder(Str a, Str b);
 // importod.cpp
 Str findObjectDock();
 bool importObjectDock(const Str& file, Config& out, Str& report);
+void iconsOut(const Str& file, const std::function<bool(int at, const Str& id, const std::string& ico)>& put);        // icons.cpp: every icon in a .dll or .exe, as an .ico
 Str iconLibOf(const Str& dir, bool imageres);                     // iconsets.cpp: the copy of imageres.dll or shell32.dll in a set
 std::vector<Str> iconSets();
 Str iconSetDir(const Str& name);

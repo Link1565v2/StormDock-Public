@@ -22,8 +22,7 @@ SysImported sysImport(const SysImport&, IconWork&);
 void sysImportUndo(const SysImported&);
 std::vector<Str> sysPacksRemove(const std::vector<Str>&);        // to the Recycle Bin; the ones still there
 struct SysAbout { Str name, by, about; };                // from a pack's own Icon Pack.txt, if it has one
-SysAbout sysPackAbout(const Str& dir);
-Str packTemp(); void packTempDone(const Str& dir);      // packzip.cpp: a folder in Temp for one job
+SysAbout sysPackAbout(const Str& dir, const wchar_t* file = L"Icon Pack.txt");
 bool packOpen(const Str& file, const Str& dir, IconWork&, Str& err); bool packZip(const Str& dir, const Str& to, Str& err);
 int sysPackUsed(const Str& pack);                       // how many dock icons have a picture from it
 

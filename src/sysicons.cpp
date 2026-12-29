@@ -7,17 +7,13 @@
 // - Windows is only ever pointed at copies StormDock made in "In Use", so removing a pack or its original takes nothing away.
 // - The .reg files put things back without StormDock.
 #include "sysicons.h"
+#include "valkeep.h"
 #include <aclapi.h>
 #include <sddl.h>
 
 void (*sysStep)(int) = 0;
 Str lower(Str);
-static Str num(int v) { return std::to_wstring(v); }
-static bool same(const Str& a, const Str& b) { return !_wcsicmp(a.c_str(), b.c_str()); }
-static Str leaf(const Str& p) { return PathFindFileName(p.c_str()); }
 static bool byName(const Str& a, const Str& b) { int c = StrCmpLogicalW(a.c_str(), b.c_str()); return c ? c < 0 : a < b; }
-static std::vector<Str> split(const Str& s, wchar_t by) { std::vector<Str> v; for (size_t p = 0; p <= s.size(); ) { size_t e = s.find(by, p); if (e == Str::npos) e = s.size(); if (e > p) v.push_back(s.substr(p, e - p)); p = e + 1; } return v; }
-static bool has(const Str& s, const Str& what) { return StrStrI(s.c_str(), what.c_str()) != 0; }
 
 const SysSlot sysSlots[] = {
     { L"pc", L"This PC", SG_DESKTOP, SK_DESKTOP, L"{20D04FE0-3AEA-1069-A2D8-08002B30309D}", 109, L"16", L"computer|pc" },
@@ -97,7 +93,6 @@ bool sysImportApart(const FoundIcons& f, int& folders) {
     std::set<Str> tops, whole; for (auto& d : f.dirs) { if (d.files.empty()) continue; Str t = lower(topOf(d.rel)); tops.insert(t); for (auto& p : d.files) if (isIconLibrary(p) && (has(leaf(p), L"shell32") || has(leaf(p), L"imageres"))) whole.insert(t); }
     folders = (int)tops.size(); return whole.size() > 1;
 }
-static bool putFile(const Str& f, const std::string& b);
 // Windows keeps its battery pictures as strips of little squares in batmeter.dll, not as icons, so they're cut out when a pack is added
 static bool cutBattery(const Str& dll, const Str& dir) {
     HMODULE m = LoadLibraryEx(dll.c_str(), 0, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE); if (!m) return false; struct Strip { int side = 0, n = 0; bool across = false; std::vector<UINT32> px; }; std::vector<Strip> v; int row = 0; bool made = false;
@@ -112,19 +107,22 @@ static bool cutBattery(const Str& dll, const Str& dir) {
     return made;
 }
 SysImported sysImport(const SysImport& in, IconWork& w) {
-    SysImported r; w.done = 0; w.total = in.found.files; std::map<Str, Str> packs; std::map<Str, std::set<Str>> names;
+    SysImported r; w.done = 0; w.total = in.found.files; std::map<Str, Str> packs; std::map<Str, std::set<Str>> names, real; std::map<Str, std::set<Str>> bases;
+    auto plain = [](const Str& f) { Str n = lower(leaf(f)); if (n.size() > 4 && !n.compare(n.size() - 4, 4, L".mun")) n.resize(n.size() - 4); return n; }; for (auto& d : in.found.dirs) for (auto& f : d.files) if (isIconLibrary(f)) { Str n = plain(f); if ((n == L"imageres.dll" || n == L"shell32.dll") && iconCount(f) > 0) real[in.each ? lower(topOf(d.rel)) : Str()].insert(n); }
     for (auto& d : in.found.dirs) for (auto& f : d.files) {
         if (w.stop || r.full) { r.stopped = true; return r; } w.at((d.rel.empty() ? Str() : d.rel + L"\\") + leaf(f)); Str top = in.each ? topOf(d.rel) : Str(), rest = !in.each ? d.rel : d.rel.size() > top.size() ? d.rel.substr(top.size() + 1) : Str(); Pix p; bool cells = isIconLibrary(f) && !_wcsnicmp(leaf(f).c_str(), L"batmeter.dll", 12);
         if (isIconLibrary(f) && !cells ? iconCount(f) == 0 : false) { r.empty++; w.done++; continue; } if (isPicture(f) && !loadIconFile(f, 32, p)) { r.bad.push_back(f); w.done++; continue; }
         auto& pack = packs[lower(top)]; if (pack.empty()) { Str want = tidy(top.empty() ? in.name : top); pack = want; for (int n = 2; PathFileExists(sysPackDir(pack).c_str()); n++) pack = want + L" (" + num(n) + L")"; SHCreateDirectoryEx(0, sysPackDir(pack).c_str(), 0); r.packs.push_back(pack); }
         if (cells) { cutBattery(f, sysPackDir(pack)) ? r.added++ : r.empty++; w.done++; continue; }
-        auto& have = names[pack]; Str n = leaf(f); if (have.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } Str e = PathFindExtension(n.c_str()), b = n.substr(0, n.size() - e.size()); if (b.size() > 120) b.resize(120); n = b + e; for (int k = 2; have.count(lower(n)); k++) n = b + L" (" + num(k) + L")" + e; have.insert(lower(n));
+        auto& have = names[pack]; if (isIconLibrary(f)) {        // only its icons are kept, never the file: "shell32.dll 005 (ID 5).ico"
+            Str n = leaf(f), as = iconLibReal(f); if (n.size() > 4 && same(n.substr(n.size() - 4), L".mun")) n.resize(n.size() - 4); auto& rl = real[lower(top)]; if (!as.empty() && !same(n, as) && rl.insert(as).second) n = as; auto& used = bases[pack]; if (used.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } if (n.size() > 100) n = n.substr(0, 60) + L"~" + n.substr(n.size() - 38); Str b = n; for (int k = 2; used.count(lower(n)); k++) n = L"(" + num(k) + L") " + b; used.insert(lower(n));
+            IconsCut c = iconsCut(f, [&](int at, const Str& id) { Str x = iconCutName(n, at, id); for (int k = 2; !have.insert(lower(x)).second; k++) x = iconCutName(n, at, id + L" " + num(k)); return sysPackDir(pack) + L"\\" + x; }, w); r.added += (int)c.made.size(); if (c.bad) r.bad.push_back(f); r.full |= c.full; if (w.stop) { r.stopped = true; return r; } w.done++; continue;
+        } Str n = leaf(f); if (have.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } Str e = PathFindExtension(n.c_str()), b = n.substr(0, n.size() - e.size()); if (b.size() > 120) b.resize(120); n = b + e; for (int k = 2; have.count(lower(n)); k++) n = b + L" (" + num(k) + L")" + e; have.insert(lower(n));
         Str to = sysPackDir(pack) + L"\\" + n; if (!CopyFileEx(f.c_str(), to.c_str(), 0, 0, &w.halt, COPY_FILE_FAIL_IF_EXISTS)) { DWORD x = GetLastError(); if (w.stop) { r.stopped = true; return r; } if (x == ERROR_DISK_FULL || x == ERROR_HANDLE_DISK_FULL) r.full = true; else r.bad.push_back(f); } else { SetFileAttributes(to.c_str(), FILE_ATTRIBUTE_NORMAL); r.added++; } w.done++;
     }
     if (r.packs.size() == 1 && r.added) { SysAbout a = sysPackAbout(in.about); if (!a.name.empty()) writeSafe(sysPackDir(r.packs[0]) + L"\\Icon Pack.txt", L"[Icon Pack]\r\nName=" + a.name + L"\r\nMade By=" + a.by + L"\r\nAbout=" + a.about + L"\r\n"); }
     r.stopped = r.full; for (auto& p : r.packs) RemoveDirectory(sysPackDir(p).c_str()); r.packs.erase(std::remove_if(r.packs.begin(), r.packs.end(), [](const Str& p) { return !PathIsDirectory(sysPackDir(p).c_str()); }), r.packs.end()); return r;       // (only empty ones go)
 }
-static void clearFolder(const Str& d) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((d + L"\\*").c_str(), &f); if (h != INVALID_HANDLE_VALUE) { do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFile((d + L"\\" + f.cFileName).c_str()); while (FindNextFile(h, &f)); FindClose(h); } RemoveDirectory(d.c_str()); }
 void sysImportUndo(const SysImported& r) { for (auto& p : r.packs) if (!p.empty()) clearFolder(sysPackDir(p)); }       // it made these folders itself, so all that's in them is its own copies
 std::vector<Str> sysPacksRemove(const std::vector<Str>& v) {
     std::vector<Str> left; ComPtr<IFileOperation> o; if (FAILED(CoCreateInstance(CLSID_FileOperation, 0, CLSCTX_ALL, IID_PPV_ARGS(&o))) || FAILED(o->SetOperationFlags(FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT))) return v; int n = 0;
@@ -151,8 +149,11 @@ static Pack openPack(const Str& name) {
     for (int im = 1; im >= 0; im--) { Str k = im ? L"imageres.dll" : L"shell32.dll"; if (p.libs.count(k)) continue; Str f2 = iconLibOf(p.dir, im != 0); if (!f2.empty()) p.libs[k] = openLib(f2); } return p;
 }
 static bool shows(const Str& spec) { Pix p; if (!loadIconFile(spec, 32, p) || !p.w) return false; int n = 0; for (auto c : p.px) n += (c >> 24) > 24; return n > 12; }        // some have empty places, or an icon with nothing in it
+static Str cutOut(const Pack& p, const Str& lib, int number) {        // the same, from the .ico files made of a library when the pack was added
+    Str a = lib + L" ", z = L" (ID " + num(-number) + L").ico"; for (auto& n : p.files) if (n.size() > a.size() + 8 && !_wcsnicmp(n.c_str(), a.c_str(), a.size()) && iswdigit(n[a.size()]) && (number < 0 ? n.size() > z.size() && same(n.substr(n.size() - z.size()), z) : _wtoi(n.c_str() + a.size()) == number + 1)) return shows(p.dir + L"\\" + n) ? p.dir + L"\\" + n : Str(); return L"";
+}
 static Str fromLib(const Pack& p, const Str& lib, int number) {       // number: below 0 the icon's own, else its position
-    auto i = p.libs.find(lower(lib)); if (i == p.libs.end()) return L""; const Lib& l = i->second; if (number >= 0 ? number >= l.count : std::find(l.ids.begin(), l.ids.end(), -number) == l.ids.end()) return L""; Str s = l.file + L"," + num(number); return shows(s) ? s : Str();
+    auto i = p.libs.find(lower(lib)); if (i == p.libs.end()) return cutOut(p, lib, number); const Lib& l = i->second; if (number >= 0 ? number >= l.count : std::find(l.ids.begin(), l.ids.end(), -number) == l.ids.end()) return L""; Str s = l.file + L"," + num(number); return shows(s) ? s : Str();
 }
 static std::set<Str> wordsOf(const Str& s, bool windows) {      // "My_RecycleBin-Full 48" is recycle, bin and full
     std::set<Str> o; Str w; auto put = [&] { static const std::set<Str> idle = { L"icon", L"icons", L"ico", L"my", L"this", L"the", L"xp", L"vista", L"win", L"px", L"x" }; Str l = lower(w); w.clear(); if (!l.empty() && !idle.count(l) && (windows || l != L"windows")) o.insert(l); };
@@ -193,14 +194,6 @@ static Str match(const Pack& p, const SysSlot& s) {
 
 // ---- the values in the registry ----
 static const Str DESK = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\", CLASSES = L"Software\\Classes\\", SHELLICONS = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Icons", BIN = L"{645FF040-5081-101B-9F08-00AA002F954E}";
-struct Val {                    // one value as it is or should be. missing: how many keys at the end of its path aren't there
-    Str key, name; int state = 0, missing = 0; DWORD type = 0; std::string data; bool touched = false;         // state: 0 no such key, 1 the key but not the value, 2 there. touched: StormDock has changed it
-    bool like(const Val& o) const { return state == o.state && (state != 2 || type == o.type && data == o.data) || state < 2 && o.state < 2; }
-    Str text() const { if (state != 2 || type != REG_SZ && type != REG_EXPAND_SZ) return L""; Str s((const wchar_t*)data.data(), data.size() / 2); while (!s.empty() && !s.back()) s.pop_back(); return s; }
-    void set(const Str& s, DWORD t = REG_SZ) { state = 2; missing = 0; type = t; data.assign((const char*)s.c_str(), (s.size() + 1) * 2); }
-};
-typedef std::vector<Val> Vals;
-static bool keyThere(HKEY root, const Str& k) { HKEY h; if (RegOpenKeyEx(root, k.c_str(), 0, KEY_READ, &h)) return false; RegCloseKey(h); return true; }
 // Documents, Downloads and so on have theirs in a desktop.ini inside the folder, as when it's changed in the folder's Properties. Kept by the folder's name, as it can be moved
 static bool isFolder(const Str& key) { return !key.compare(0, 7, L"Folder:"); }
 static Str folderIni(const Str& key) {
@@ -215,19 +208,8 @@ static bool writeFolder(const Val& v) {
     Str d = f.substr(0, f.rfind(L'\\')); if (v.state == 2) { if (!was) SetFileAttributes(f.c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM); if (!PathIsSystemFolder(d.c_str(), 0)) PathMakeSystemFolder(d.c_str()); } else if (v.state == 0) { Str t; if (readTextFile(f, t, 1 << 20) && t.find(L'=') == Str::npos) DeleteFile(f.c_str()); }        // it wasn't there before, and nothing else is in it
     return true;
 }
-static Val readVal(const Str& key, const Str& name, HKEY root = HKEY_CURRENT_USER) {
-    if (isFolder(key)) return readFolder(key, name);
-    Val v; v.key = key; v.name = name; HKEY h; if (RegOpenKeyEx(root, key.c_str(), 0, KEY_READ, &h)) { Str k = key; while (!k.empty() && !keyThere(root, k)) { v.missing++; size_t c = k.rfind(L'\\'); k.resize(c == Str::npos ? 0 : c); } return v; }
-    v.state = 1; DWORD n = 0; if (!RegQueryValueEx(h, name.c_str(), 0, &v.type, 0, &n) && n < 1 << 20) { v.data.assign(n, 0); if (!RegQueryValueEx(h, name.c_str(), 0, &v.type, (BYTE*)&v.data[0], &n)) { v.data.resize(n); v.state = 2; } } RegCloseKey(h); return v;
-}
-static bool writeVal(const Val& v, HKEY root = HKEY_CURRENT_USER) {
-    if (isFolder(v.key)) return writeFolder(v);
-    if (v.state == 2) { HKEY h; if (RegCreateKeyEx(root, v.key.c_str(), 0, 0, 0, KEY_SET_VALUE, 0, &h, 0)) return false; LSTATUS e = RegSetValueEx(h, v.name.c_str(), 0, v.type, (const BYTE*)v.data.data(), (DWORD)v.data.size()); RegCloseKey(h); return !e; }
-    LSTATUS e = RegDeleteKeyValue(root, v.key.c_str(), v.name.c_str()); if (e && e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return false; Str k = v.key;
-    for (int i = 0; i < v.missing && !k.empty(); i++) {       // keys that weren't there before go again, unless something else is in them by now
-        HKEY h; DWORD subs = 1, vals = 1; if (!RegOpenKeyEx(root, k.c_str(), 0, KEY_READ, &h)) { RegQueryInfoKey(h, 0, 0, 0, &subs, 0, 0, &vals, 0, 0, 0, 0); RegCloseKey(h); if (subs || vals) break; RegDeleteKey(root, k.c_str()); } size_t c = k.rfind(L'\\'); if (c == Str::npos) break; k.resize(c);
-    } return true;
-}
+static Val readVal(const Str& key, const Str& name, HKEY root = HKEY_CURRENT_USER) { return isFolder(key) ? readFolder(key, name) : regRead(key, name, root); }
+static bool writeVal(const Val& v, HKEY root = HKEY_CURRENT_USER) { return isFolder(v.key) ? writeFolder(v) : regWrite(v, root); }
 static Str driveKey(wchar_t d) { return CLASSES + L"Applications\\Explorer.exe\\Drives\\" + d + L"\\DefaultIcon"; }
 static std::vector<std::pair<Str, Str>> placesAll() {           // every value StormDock may ever change
     static const std::vector<std::pair<Str, Str>> all = [] { std::vector<std::pair<Str, Str>> v; auto add = [&](const Str& k, const Str& n) { if (std::find(v.begin(), v.end(), std::make_pair(k, n)) == v.end()) v.push_back({ k, n }); };
@@ -257,21 +239,12 @@ Str sysStateDir() { static const Str d = [] { PWSTR p = 0; Str s; if (SUCCEEDED(
 static Str at(const wchar_t* n) { return sysStateDir() + L"\\" + n; }
 static const wchar_t* const FIRST = L"First.txt", * const BEFORE = L"Before.txt", * const UNFINISHED = L"Unfinished.txt", * const APPLIED = L"Applied.txt", * const INUSE = L"\\StormDock Windows Icons\\In Use\\";
 static bool oursIs(const Val& v) { return has(expand(v.text()), INUSE); }
-static Str hex(const std::string& b) { Str o; wchar_t x[4]; for (BYTE c : b) { swprintf_s(x, L"%02x", c); o += x; } return o; }
-static Str stamp(bool file) { SYSTEMTIME t; GetLocalTime(&t); wchar_t b[60]; swprintf_s(b, file ? L"%04d-%02d-%02d %02d-%02d-%02d" : L"%04d-%02d-%02d %02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); return b; }
-static Str toText(const Vals& v, const Str& when) {
-    Str t = L"; Windows' icon settings, kept by StormDock so they can be put back. Don't change this file.\r\nWhen=" + when + L"\r\n"; for (auto& x : v) t += L"Value=" + num(x.state) + L"|" + num(x.missing) + L"|" + num(x.touched) + L"|" + num((int)x.type) + L"|" + hex(x.data) + L"|" + x.name + L"|" + x.key + L"\r\n" + (x.state == 2 && !x.text().empty() ? L";     " + x.text() + L"\r\n" : L""); return t + L"End=" + num((int)v.size()) + L"\r\n";
-}
+static Str toText(const Vals& v, const Str& when) { return toText(v, when, L"icon"); }
 static bool allowed(const Val& v) { for (auto& p : placesAll()) if (same(p.first, v.key) && same(p.second, v.name)) return true; return false; }
-static bool fromText(const Str& t, Vals& v, Str* when = 0) {       // false when it's cut short, or names a value that isn't one of these
-    v.clear(); int end = -1; for (auto& l0 : split(t, L'\n')) { Str l = l0; while (!l.empty() && l.back() == L'\r') l.pop_back(); if (!l.compare(0, 5, L"When=")) { if (when) *when = l.substr(5); } else if (!l.compare(0, 4, L"End=")) end = _wtoi(l.c_str() + 4); if (l.compare(0, 6, L"Value=")) continue;
-        std::vector<Str> f; size_t p = 6; for (int i = 0; i < 6; i++) { size_t e = l.find(L'|', p); if (e == Str::npos) return false; f.push_back(l.substr(p, e - p)); p = e + 1; } Val x; x.state = _wtoi(f[0].c_str()); x.missing = _wtoi(f[1].c_str()); x.touched = f[2] == L"1"; x.type = (DWORD)_wtoi(f[3].c_str()); x.name = f[5]; x.key = l.substr(p); if (x.state < 0 || x.state > 2 || x.missing < 0 || x.missing > 8 || f[4].size() % 2) return false; for (size_t i = 0; i < f[4].size(); i += 2) x.data += (char)wcstol(f[4].substr(i, 2).c_str(), 0, 16); if (!allowed(x)) return false; v.push_back(x); }
-    return end == (int)v.size() && end > 0;
-}
+static bool fromText(const Str& t, Vals& v, Str* when = 0) { return fromText(t, v, when, allowed); }
 static bool readVals(const Str& file, Vals& v, Str* when = 0) { Str t; return readTextFile(file, t, 4 << 20) && fromText(t, v, when); }
 static bool writeVals(const Str& file, const Vals& v, const Str& when) { Str t = toText(v, when), b; return writeSafe(file, t) && readTextFile(file, b, 4 << 20) && b == t; }      // read back: a record that can't be read is no way back
 static Vals readNow() { Vals v; for (auto& p : placesAll()) v.push_back(readVal(p.first, p.second)); return v; }
-static Val* find(Vals& v, const Str& key, const Str& name) { for (auto& x : v) if (same(x.key, key) && same(x.name, name)) return &x; return 0; }
 static bool fileTypeKey(const Str& k) { return !has(k, L"\\CLSID\\") && !has(k, L"\\Drives\\"); }
 
 // Windows' own: the desktop's are in the theme that comes with it; the rest are what it shows when there's nothing here
@@ -284,18 +257,11 @@ static void binSettle(Vals& v) {        // "now" follows whether the bin is full
 }
 
 // Files that put things back without StormDock: double-click one, choose Yes, then sign out and in
-static bool regFile(const Str& file, const Vals& v, const wchar_t* root = L"HKEY_CURRENT_USER\\") {
-    Str t = L"Windows Registry Editor Version 5.00\r\n"; auto esc = [](Str s) { for (size_t i = 0; i < s.size(); i++) if (s[i] == L'\\' || s[i] == L'"') s.insert(i++, 1, L'\\'); return s; };
-    for (auto& x : v) { if (isFolder(x.key)) continue; bool whole = x.state == 0 && x.missing && x.key.size() > 12 && same(x.key.substr(x.key.size() - 12), L"\\DefaultIcon"); if (whole) { t += L"\r\n[-" + Str(root) + x.key + L"]\r\n"; continue; } t += L"\r\n[" + Str(root) + x.key + L"]\r\n" + (x.name.empty() ? Str(L"@") : L"\"" + esc(x.name) + L"\"") + L"="; if (x.state != 2) t += L"-"; else if (x.type == REG_SZ) t += L"\"" + esc(x.text()) + L"\""; else { Str h = hex(x.data), c; for (size_t i = 0; i < h.size(); i += 2) c += (i ? L"," : L"") + h.substr(i, 2); wchar_t k[24]; swprintf_s(k, L"hex(%x):", x.type); t += k + c; } t += L"\r\n"; }
-    HANDLE h = CreateFile((file + L".new").c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); if (h == INVALID_HANDLE_VALUE) return false; DWORD n = 0, z = (DWORD)t.size() * 2; bool ok = WriteFile(h, "\xFF\xFE", 2, &n, 0) && WriteFile(h, t.data(), z, &n, 0) && n == z && FlushFileBuffers(h); CloseHandle(h); return ok && MoveFileEx((file + L".new").c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-}
 
 // ---- the files Windows is pointed at ----
 static bool icoWhole(const std::string& b, int& widest) {
     if (b.size() < 22 || *(WORD*)&b[0] || *(WORD*)&b[2] != 1) return false; size_t n = *(WORD*)&b[4]; if (!n || n > 64 || b.size() < 6 + n * 16) return false; widest = 0; for (size_t i = 0; i < n; i++) { const BYTE* e = (const BYTE*)&b[6 + i * 16]; DWORD z = *(DWORD*)(e + 8), o = *(DWORD*)(e + 12); if (!z || o < 6 + n * 16 || (ULONGLONG)o + z > b.size()) return false; widest = std::max(widest, e[0] ? (int)e[0] : 256); } return true;
 }
-static bool putFile(const Str& f, const std::string& b) { HANDLE h = CreateFile(f.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); if (h == INVALID_HANDLE_VALUE) return false; DWORD n = 0; bool ok = WriteFile(h, b.data(), (DWORD)b.size(), &n, 0) && n == b.size() && FlushFileBuffers(h); CloseHandle(h); return ok; }
-static bool getFile(const Str& f, std::string& b, DWORD most) { HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return false; LARGE_INTEGER z{}; DWORD n = 0; bool ok = GetFileSizeEx(h, &z) && z.QuadPart > 0 && z.QuadPart <= most; if (ok) { b.assign((size_t)z.QuadPart, 0); ok = ReadFile(h, &b[0], (DWORD)b.size(), &n, 0) && n == b.size(); } CloseHandle(h); return ok; }
 static bool makeIco(const Str& spec, const Str& to) {        // with every size it has. An old one stops at 48, so a large size is added, or File Explorer's big views would show a small icon in an empty square
     Str f = expand(spec); int idx = 0; std::string b; int widest = 0; if (!isPicture(f)) { size_t c = f.rfind(L','), s = f.rfind(L'\\'); if (c != Str::npos && (s == Str::npos || c > s)) { idx = _wtoi(f.c_str() + c + 1); f.resize(c); } }
     bool ok = lower(PathFindExtension(f.c_str())) == L".ico" ? getFile(f, b, 8 << 20) : !isPicture(f) && icoFrom(f, idx, b); ok = ok && icoWhole(b, widest);
@@ -303,10 +269,6 @@ static bool makeIco(const Str& spec, const Str& to) {        // with every size 
     if (!more.empty()) { size_t had = ok ? *(WORD*)&b[4] : 0, all = had + more.size(); std::string h("\0\0\1\0", 4), body = ok ? b.substr(6 + had * 16) : std::string(); WORD c = (WORD)all; h.append((char*)&c, 2); int by = (int)more.size() * 16; for (size_t i = 0; i < had; i++) { std::string e = b.substr(6 + i * 16, 16); *(DWORD*)&e[12] += by; h += e; }
         for (auto& m : more) { BYTE e[16]{}; e[0] = e[1] = (BYTE)(m.first & 255); e[4] = 1; e[6] = 32; *(DWORD*)(e + 8) = (DWORD)m.second.size(); *(DWORD*)(e + 12) = (DWORD)(6 + all * 16 + body.size()); h.append((char*)e, 16); body += m.second; } b = h + body; }
     return icoWhole(b, widest) && putFile(to, b) && shows(to);
-}
-static bool namedInThemes(const Str& part) {      // a theme Windows saved while these were on names them too
-    PWSTR p = 0; Str d; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, 0, &p))) d = Str(p) + L"\\Microsoft\\Windows\\Themes"; CoTaskMemFree(p); std::vector<Str> dirs{ d }; bool yes = false;
-    for (size_t i = 0; i < dirs.size() && i < 200 && !yes; i++) { WIN32_FIND_DATA f; HANDLE h = FindFirstFile((dirs[i] + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue; do { if (f.cFileName[0] == L'.') continue; Str q = dirs[i] + L"\\" + f.cFileName; if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirs.push_back(q); else if (same(PathFindExtension(q.c_str()), L".theme")) { Str t; if (readTextFile(q, t, 1 << 20) && has(t, part)) yes = true; } } while (!yes && FindNextFile(h, &f)); FindClose(h); } return yes;
 }
 static void tidyInUse() {       // takes away icons nothing points at any more
     Vals now = readNow(), un; readVals(at(UNFINISHED), un); Str root = at(L"In Use"); WIN32_FIND_DATA f; HANDLE h = FindFirstFile((root + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return; std::vector<Str> go; do if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && f.cFileName[0] != L'.') go.push_back(f.cFileName); while (FindNextFile(h, &f)); FindClose(h);
@@ -408,8 +370,8 @@ SysDone sysApplyOne(const SysPlan& plan, const Str& id, bool put, HWND h) {     
 
 // ---- a pack of one's own ----
 static const wchar_t* const ABOUT = L"Icon Pack.txt"; static const wchar_t* const GROUPS[] = { L"Desktop", L"Folders", L"Drives", L"Files", L"Beside The Clock" };
-SysAbout sysPackAbout(const Str& dir) {
-    SysAbout a; Str t; if (!readTextFile(dir + L"\\" + ABOUT, t, 65536)) return a; for (auto& l : split(t, L'\n')) { size_t q = l.find(L'='); if (q == Str::npos || l[0] == L';') continue; Str n = l.substr(0, q), v = l.substr(q + 1); for (auto* s : { &n, &v }) { for (auto& c : *s) if (c < 32) c = L' '; while (!s->empty() && s->back() == L' ') s->pop_back(); while (!s->empty() && (*s)[0] == L' ') s->erase(0, 1); } if (v.size() > 200) v.resize(200); if (same(n, L"Name")) a.name = v; else if (same(n, L"Made By")) a.by = v; else if (same(n, L"About")) a.about = v; } return a;
+SysAbout sysPackAbout(const Str& dir, const wchar_t* file) {
+    SysAbout a; Str t; if (!readTextFile(dir + L"\\" + file, t, 65536)) return a; for (auto& l : split(t, L'\n')) { size_t q = l.find(L'='); if (q == Str::npos || l[0] == L';') continue; Str n = l.substr(0, q), v = l.substr(q + 1); for (auto* s : { &n, &v }) { for (auto& c : *s) if (c < 32) c = L' '; while (!s->empty() && s->back() == L' ') s->pop_back(); while (!s->empty() && (*s)[0] == L' ') s->erase(0, 1); } if (v.size() > 200) v.resize(200); if (same(n, L"Name")) a.name = v; else if (same(n, L"Made By")) a.by = v; else if (same(n, L"About")) a.about = v; } return a;
 }
 SysDone sysMake(const Str& dir, const SysPlan& plan, int kind, const Str& name) {
     SysDone d; SysLook k = kind == SM_BLANK ? SysLook() : sysLook(plan); Str list; bool ok = true; int g = -1;

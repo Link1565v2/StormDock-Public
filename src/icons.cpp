@@ -68,6 +68,32 @@ struct Old16 {
         return best ? CreateIconFromResourceEx((BYTE*)d.data() + best->first, best->second, TRUE, 0x00030000, 0, 0, 0) : 0;
     }
 };
+
+// Every icon in a program or library, each as an .ico of its own with all its sizes, so the file itself needn't be kept. at: its place, from 0. id: its number or name, "" if there's none.
+// Nothing in the file is run, and each piece is copied out with a check that it's really there, so a damaged file can't bring StormDock down.
+static bool pieces(const std::vector<std::pair<std::string, std::string>>& v, std::string& o) {        // the first 8 bytes of each entry, and its picture
+    if (v.empty()) return false; WORD n = (WORD)v.size(); std::string body; o.assign("\0\0\1\0", 4); o.append((char*)&n, 2); for (auto& p : v) { DWORD z = (DWORD)p.second.size(), at = (DWORD)(6 + v.size() * 16 + body.size()); o += p.first; o.append((char*)&z, 4); o.append((char*)&at, 4); body += p.second; } o += body; return true;
+}
+static std::string exact(std::string b) {       // 16-bit files fill each picture up to a round length. In an .ico the see-through part is looked for at the end, so what's extra goes
+    if (b.size() < 40 || *(DWORD*)&b[0] != 40) return b; auto& h = *(BITMAPINFOHEADER*)&b[0]; if (h.biWidth < 1 || h.biWidth > 1024 || h.biHeight < 2 || h.biHeight > 2048 || h.biCompression != BI_RGB || h.biBitCount > 32) return b; size_t w = h.biWidth, y = h.biHeight / 2, pal = h.biBitCount <= 8 ? h.biClrUsed && h.biClrUsed <= 256 ? h.biClrUsed : (size_t)1 << h.biBitCount : 0, z = 40 + pal * 4 + (w * h.biBitCount + 31) / 32 * 4 * y + (w + 31) / 32 * 4 * y;
+    if (b.size() > z) b.resize(z); return b;
+}
+void iconsOut(const Str& f, const std::function<bool(int at, const Str& id, const std::string& ico)>& put) {
+    HMODULE m = LoadLibraryEx(f.c_str(), 0, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE); std::vector<std::pair<int, Str>> names;
+    if (m) EnumResourceNames(m, RT_GROUP_ICON, [](HMODULE, LPCWSTR, LPWSTR n, LONG_PTR p) -> BOOL { auto& v = *(std::vector<std::pair<int, Str>>*)p; if (IS_INTRESOURCE(n)) v.push_back({ (int)(INT_PTR)n, L"" }); else v.push_back({ 0, n }); return TRUE; }, (LONG_PTR)&names);
+    auto res = [&](LPCWSTR n, LPCWSTR t) { std::string s; HRSRC r = FindResource(m, n, t); HGLOBAL g = r ? LoadResource(m, r) : 0; void* p = g ? LockResource(g) : 0; DWORD z = r ? SizeofResource(m, r) : 0; if (p && z && z < 16 << 20) { SIZE_T got = 0; s.resize(z); if (!ReadProcessMemory(GetCurrentProcess(), p, &s[0], z, &got) || got != z) s.clear(); } return s; };
+    for (size_t k = 0; k < names.size(); k++) {
+        std::string g = res(names[k].first ? MAKEINTRESOURCE(names[k].first) : names[k].second.c_str(), RT_GROUP_ICON), o; std::vector<std::pair<std::string, std::string>> v; size_t n = g.size() >= 6 ? *(WORD*)&g[4] : 0;
+        for (size_t i = 0; i < n && v.size() < 64 && 6 + (i + 1) * 14 <= g.size(); i++) { std::string b = res(MAKEINTRESOURCE(*(WORD*)&g[6 + i * 14 + 12]), RT_ICON); if (b.size() >= 40) v.push_back({ g.substr(6 + i * 14, 8), exact(b) }); } pieces(v, o);
+        if (!put((int)k, names[k].first ? std::to_wstring(names[k].first) : names[k].second, o)) break;
+    }
+    if (m) FreeLibrary(m); Old16 q; if (!names.empty() || !q.open(f)) return;
+    for (size_t k = 0; k < q.groups.size(); k++) {
+        auto g = q.groups[k].second; std::vector<std::pair<std::string, std::string>> v; std::string o; UINT n = g.second >= 6 ? q.w(g.first + 4) : 0;
+        for (UINT i = 0; i < n && v.size() < 64 && 6 + (i + 1) * 14 <= g.second; i++) { size_t e = g.first + 6 + i * 14; auto r = q.icons.find(q.w(e + 12)); if (r != q.icons.end() && r->second.second >= 40) v.push_back({ q.d.substr(e, 8), exact(q.d.substr(r->second.first, r->second.second)) }); } pieces(v, o);
+        if (!put((int)k, q.groups[k].first ? std::to_wstring(q.groups[k].first) : Str(), o)) break;
+    }
+}
 int iconCount(const Str& f) { UINT n = PrivateExtractIcons(f.c_str(), 0, 0, 0, 0, 0, 0, 0); if (n && n != 0xFFFFFFFF) return (int)n; Old16 o; return isIconLibrary(f) && o.open(f) ? (int)o.groups.size() : 0; }
 
 static bool extract(const Str& f, int index, int want, Pix& p) {
@@ -85,7 +111,8 @@ static bool decodePicture(const Str& f, int want, Pix& p) {     // .ico too: pic
     for (UINT i = 0; i < (ico ? n : std::min(n, 1u)); i++) {
         ComPtr<IWICBitmapFrameDecode> k; UINT w, h; if (FAILED(d->GetFrame(i, &k)) || FAILED(k->GetSize(&w, &h))) continue;
         UINT bpp = 0; WICPixelFormatGUID g; ComPtr<IWICComponentInfo> ci; ComPtr<IWICPixelFormatInfo> pi; if (SUCCEEDED(k->GetPixelFormat(&g)) && SUCCEEDED(wic->CreateComponentInfo(g, &ci)) && SUCCEEDED(ci.As(&pi))) pi->GetBitsPerPixel(&bpp);
-        bool better = !best || (bw < (UINT)want ? w > bw : w >= (UINT)want && w < bw) || (w == bw && bpp > bestBpp); if (better) { best = k; bw = w; bestBpp = bpp; }
+        bool full = w * 16 >= (UINT)want * 15, had = bw * 16 >= (UINT)want * 15, rich = bpp > 8, was = bestBpp > 8;       // full: big enough, or as good as (some XP icons are 31 across)
+        bool better = !best || (w == bw ? bpp > bestBpp : full && had ? rich != was ? rich : w < bw : full != had ? full : w > bw); if (better) { best = k; bw = w; bestBpp = bpp; }
     }
     if (!best) return false; ComPtr<IWICFormatConverter> c; wic->CreateFormatConverter(&c);
     if (FAILED(c->Initialize(best.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, 0, 0, WICBitmapPaletteTypeCustom))) return false;
