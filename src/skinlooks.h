@@ -4,7 +4,7 @@
 struct SkinStop { short at; UINT32 c; };                                         // at: how far along, in thousandths
 struct SkinBlock { UINT32 first[3], last[3], left[3], right[3]; std::vector<SkinStop> mid; };      // the three lines at each edge from the outside in, and what runs between the top and bottom ones
 struct SkinLook { const wchar_t* id; SkinBlock bar, tray, start[3], task[4], head[3], thumb[3], push[4], track, foot; UINT32 sign[4], grip[3][2]; };
-static const std::vector<SkinLook>& skinLooks() { static const std::vector<SkinLook> v = {
+static const std::vector<SkinLook>& looksMeasured() { static const std::vector<SkinLook> v = {
     { L"zune",
         // the bar
         {{0x252525,0x858585,0x6F6F6F},{0x1B1B1B,0x292929,0x292929},{0x3D3D3D,0x3D3D3D,0x3D3D3D},{0x3D3D3D,0x3D3D3D,0x3D3D3D},{{0,0x6C6C6C},{478,0x545454},{522,0x3D3D3D},{1000,0x2B2B2B}}},
@@ -161,3 +161,10 @@ static const std::vector<SkinLook>& skinLooks() { static const std::vector<SkinL
         {{0xDCDFE4,0xEAEDF2,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{{0,0xF0F3F8},{1000,0xF0F3F8}}},
         {0x5B6473,0x6B7B84,0x6B7B84,0xB7CBE3}, {{0xFFFFFF,0x8397AF},{0xFFFFFF,0x8397AF},{0xFFFFFF,0x8397AF}} }
 }; return v; }
+static void ourBlock(SkinBlock& b, const OurSkin& o) { for (auto* v : { b.first, b.last, b.left, b.right }) for (int i = 0; i < 3; i++) v[i] = ourColour(o, v[i]); for (auto& m : b.mid) m.c = ourColour(o, m.c); }
+static const std::vector<SkinLook>& skinLooks() {        // and StormDock's own colourings of them
+    static const std::vector<SkinLook> v = withOurs(looksMeasured(), [](SkinLook& l, const OurSkin& o) {
+        SkinBlock flash = l.task[3]; for (SkinBlock* b = &l.bar; b <= &l.foot; b++) ourBlock(*b, o); for (auto& c : l.sign) c = ourColour(o, c); for (auto& g : l.grip) for (auto& c : g) c = ourColour(o, c); if (!o.purple) return;
+        auto amber = [](UINT32 c) { return ourTone(36, .97, ourLight(c) * .86); }; for (auto* e : { flash.first, flash.last, flash.left, flash.right }) for (int i = 0; i < 3; i++) e[i] = amber(e[i]); for (auto& m : flash.mid) m.c = amber(m.c); l.task[3] = flash;        // wants attention: dark enough for white words
+    }); return v;
+}

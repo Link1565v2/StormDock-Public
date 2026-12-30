@@ -1,6 +1,7 @@
 // StormDock's own Start menu, laid out as in Windows 7, Vista, XP or 98. Everything is drawn here. Windows' own menu is never changed or removed: a low-level
 // hook notices a clean tap of the Windows key, or a click on the Start button, and this opens instead. When StormDock isn't running, nothing is different.
 #include "startmenu.h"
+#include "skinours.h"
 #include "startlooks.h"
 #include "skins.h"
 #include "skin/skin.h"
@@ -393,9 +394,9 @@ void startWindows() {         // with Shift still down from the click, Windows w
 static double lightOf(UINT32 c) { return ((c >> 16 & 255) * .3 + (c >> 8 & 255) * .59 + (c & 255) * .11) / 255; }
 static UINT32 blendTo(UINT32 a, UINT32 b, double f) { UINT32 o = 0; for (int s = 0; s < 24; s += 8) { double x = a >> s & 255, y = b >> s & 255; o |= (UINT32)std::min(255., std::max(0., x + (y - x) * f + .5)) << s; } return o; }
 static const StartLook* lookIn(const WindowSkin& k) {
-    static StartLook own; Str id = k.id == L"media-center-dark" ? Str(L"zune") : k.id; for (auto& l : START_LOOKS) if (id == l.id) return &l;
-    id = !k.look.empty() ? k.look : k.buttons == 2 ? L"classic" : k.buttons == 3 ? L"media-center" : k.buttons == 4 ? L"xp-silver" : L"xp-blue"; if (id == L"media-center-dark") id = L"zune"; auto find = [](const Str& n) { for (auto& l : START_LOOKS) if (n == l.id) return &l; return &START_LOOKS[0]; }; const StartLook* base = find(id); UINT32 main, go; if (!skinTones(k, main, go)) return base;
-    double lm = lightOf(main); WindowSkin of; bool same = skinFind(id, of) && skinMain(of) == main; if (!same) base = grey(id.c_str()) ? base : lm < .14 ? find(L"zune") : id == L"media-center" || id == L"zune" ? find(L"media-center") : &START_LOOKS[0]; own = *base; bool night = !wcscmp(base->id, L"zune"); if (lightOf(go) < .25 && night) go = blendTo(go, 0xFFFFFF, .4); UINT32 arrow[3] = { blendTo(go, 0, .4), blendTo(go, 0xFFFFFF, .45), go }; if (!grey(id.c_str())) memcpy(own.arrow, arrow, sizeof arrow);
+    static StartLook own; Str id = k.id == L"media-center-dark" ? Str(L"zune") : k.id; for (auto& l : startLooks()) if (id == l.id) return &l;
+    id = !k.look.empty() ? k.look : k.buttons == 2 ? L"classic" : k.buttons == 3 ? L"media-center" : k.buttons == 4 ? L"xp-silver" : L"xp-blue"; if (id == L"media-center-dark") id = L"zune"; auto find = [](const Str& n) { for (auto& l : startLooks()) if (n == l.id) return &l; return &START_LOOKS[0]; }; const StartLook* base = find(id); UINT32 main, go; if (!skinTones(k, main, go)) return base;
+    double lm = lightOf(main); WindowSkin of; bool same = skinFind(id, of) && skinMain(of) == main || id == L"xp-black" && lm < .14; if (!same) base = grey(id.c_str()) ? base : lm < .14 ? find(L"zune") : id == L"media-center" || id == L"media-center-purple" || id == L"zune" ? find(L"media-center") : &START_LOOKS[0]; own = *base; bool night = !wcscmp(base->id, L"zune"); if (lightOf(go) < .25 && night) go = blendTo(go, 0xFFFFFF, .4); UINT32 arrow[3] = { blendTo(go, 0, .4), blendTo(go, 0xFFFFFF, .45), go }; if (!grey(id.c_str())) memcpy(own.arrow, arrow, sizeof arrow);
     if (night) { UINT32 h = lightOf(go) > .5 ? blendTo(go, 0, .35) : go; own.hot = h; own.hotText = 0xFFFFFF; return &own; } if (same) return &own;
     UINT32 was = grey(base->id) ? base->hot : base->head[10]; double lw = lightOf(was); auto re = [&](UINT32 v) { int r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255; if (std::max(r, std::max(g, b)) - std::min(r, std::min(g, b)) < 14) return v; double d = lightOf(v) - lw; return d > 0 ? blendTo(main, 0xFFFFFF, std::min(1., d / (1 - lw))) : blendTo(main, 0, std::min(1., -d / lw)); };
     for (auto* v : { &own.rim, &own.left, &own.right, &own.hot, &own.shade, &own.sepR, &own.sepR2, &own.edge, &own.rightText, &own.sepL, &own.sepL2, &own.leftText }) *v = re(*v); for (auto& v : own.head) v = re(v); for (auto& v : own.foot) v = re(v); own.line = go;

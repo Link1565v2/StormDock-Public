@@ -1,7 +1,7 @@
 // How each part of the XP family draws what's inside a window: buttons, tabs, boxes to tick. Plain colours only, measured from the themes themselves as in skinlooks.h.
 #pragma once
 struct SkinControls { const wchar_t* id; SkinBlock btn[5], tab[4], drop[4], bar; UINT32 box[4][8], face, shadow, grey, chosen, edit, title, group, page, pageTop, pageLow, sign, signOff; };
-static const std::vector<SkinControls>& skinControls() { static const std::vector<SkinControls> v = {
+static const std::vector<SkinControls>& controlsMeasured() { static const std::vector<SkinControls> v = {
     { L"zune",
         // push buttons: usual, pointed at, pressed, greyed, the one Enter presses
         {{{0xF0F0F0,0x565656,0xE0E0E0},{0xF0F0F0,0x575757,0xAEAEAE},{0xF0F0F0,0x575757,0xCCCCCC},{0xF0F0F0,0x575757,0xCCCCCC},{{0,0xFCFCFC},{188,0xFCFCFC},{562,0xEBEBEB},{625,0xDDDDDD},{1000,0xBABABA}}},
@@ -118,3 +118,8 @@ static const std::vector<SkinControls>& skinControls() { static const std::vecto
         // the background, shadow, greyed text, chosen items, the line round a box to type in, a group's title and its line, the line round a tab's page, its colour at the top and further down, a list's arrow and greyed
         0xEBE9ED,0xA7A6AA,0xA7A6AA,0x335EA8,0xA7A6AA,0x335EA8,0xD6D5D9,0x879BB3,0xFBFCFF,0xEEF0F9,0x5B6473,0xC9C9C2 }
 }; return v; }
+static const std::vector<SkinControls>& skinControls() {
+    static const std::vector<SkinControls> v = withOurs(controlsMeasured(), [](SkinControls& l, const OurSkin& o) {
+        for (SkinBlock* b = l.btn; b <= &l.bar; b++) ourBlock(*b, o); for (int i = 0; i < 4; i++) { for (auto& c : l.box[i]) c = ourColour(o, c); if (o.purple && i < 3) l.box[i][5] = i == 2 ? 0x451C80 : 0x5E2BA6, l.box[i][7] = 0x7A3FC4; }
+        for (UINT32* c = &l.face; c <= &l.signOff; c++) *c = ourColour(o, *c); }); return v;
+}
