@@ -1,5 +1,5 @@
 // System Icons: icon packs and icon files from older versions of Windows, and putting them on Windows itself. Kept apart from the dock's own
-// icon sets. Only settings Windows has for this are used, nearly all for this account alone; no Windows file is ever changed.
+// icon sets, though one of those can be copied in as a pack. Only settings Windows has for this are used, nearly all for this account alone; no Windows file is ever changed.
 #pragma once
 #include "iconsets.h"
 
@@ -15,11 +15,14 @@ extern const SysSlot sysSlots[]; extern const int sysSlotCount;
 
 Str sysPackDir(const Str& pack);                        // "" = the folder they are all in, ending in a backslash
 std::vector<Str> sysPacks();
-struct SysImport { FoundIcons found; bool each = false; Str name, about; };         // about: the folder its Icon Pack.txt is in
+struct SysImport { FoundIcons found; bool each = false, own = false; Str name, about; };         // about: the folder its Icon Pack.txt is in. own: from a dock icon set, checked when it went in
 struct SysImported { std::vector<Str> packs, bad; int added = 0, empty = 0; bool stopped = false, full = false; };
 bool sysImportApart(const FoundIcons&, int& folders);   // is it several packs side by side? folders: how many it would make
 SysImported sysImport(const SysImport&, IconWork&);
 void sysImportUndo(const SysImported&);
+struct SysSetChoice { Str name; std::vector<Str> sets; bool windows = false; };  // one of the dock's icon sets (or the sets one folder was imported as). windows: it has Windows' own icons
+std::vector<SysSetChoice> sysSetChoices();             // those that aren't a pack yet. Background threads only
+SysImported sysImportSet(const SysSetChoice&, IconWork&);
 std::vector<Str> sysPacksRemove(const std::vector<Str>&);        // to the Recycle Bin; the ones still there
 struct SysAbout { Str name, by, about; };                // from a pack's own Icon Pack.txt, if it has one
 SysAbout sysPackAbout(const Str& dir, const wchar_t* file = L"Icon Pack.txt");

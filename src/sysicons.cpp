@@ -111,17 +111,37 @@ SysImported sysImport(const SysImport& in, IconWork& w) {
     auto plain = [](const Str& f) { Str n = lower(leaf(f)); if (n.size() > 4 && !n.compare(n.size() - 4, 4, L".mun")) n.resize(n.size() - 4); return n; }; for (auto& d : in.found.dirs) for (auto& f : d.files) if (isIconLibrary(f)) { Str n = plain(f); if ((n == L"imageres.dll" || n == L"shell32.dll") && iconCount(f) > 0) real[in.each ? lower(topOf(d.rel)) : Str()].insert(n); }
     for (auto& d : in.found.dirs) for (auto& f : d.files) {
         if (w.stop || r.full) { r.stopped = true; return r; } w.at((d.rel.empty() ? Str() : d.rel + L"\\") + leaf(f)); Str top = in.each ? topOf(d.rel) : Str(), rest = !in.each ? d.rel : d.rel.size() > top.size() ? d.rel.substr(top.size() + 1) : Str(); Pix p; bool cells = isIconLibrary(f) && !_wcsnicmp(leaf(f).c_str(), L"batmeter.dll", 12);
-        if (isIconLibrary(f) && !cells ? iconCount(f) == 0 : false) { r.empty++; w.done++; continue; } if (isPicture(f) && !loadIconFile(f, 32, p)) { r.bad.push_back(f); w.done++; continue; }
+        if (isIconLibrary(f) && !cells ? iconCount(f) == 0 : false) { r.empty++; w.done++; continue; } if (!in.own && isPicture(f) && !loadIconFile(f, 32, p)) { r.bad.push_back(f); w.done++; continue; }
         auto& pack = packs[lower(top)]; if (pack.empty()) { Str want = tidy(top.empty() ? in.name : top); pack = want; for (int n = 2; PathFileExists(sysPackDir(pack).c_str()); n++) pack = want + L" (" + num(n) + L")"; SHCreateDirectoryEx(0, sysPackDir(pack).c_str(), 0); r.packs.push_back(pack); }
         if (cells) { cutBattery(f, sysPackDir(pack)) ? r.added++ : r.empty++; w.done++; continue; }
         auto& have = names[pack]; if (isIconLibrary(f)) {        // only its icons are kept, never the file: "shell32.dll 005 (ID 5).ico"
             Str n = leaf(f), as = iconLibReal(f); if (n.size() > 4 && same(n.substr(n.size() - 4), L".mun")) n.resize(n.size() - 4); auto& rl = real[lower(top)]; if (!as.empty() && !same(n, as) && rl.insert(as).second) n = as; auto& used = bases[pack]; if (used.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } if (n.size() > 100) n = n.substr(0, 60) + L"~" + n.substr(n.size() - 38); Str b = n; for (int k = 2; used.count(lower(n)); k++) n = L"(" + num(k) + L") " + b; used.insert(lower(n));
             IconsCut c = iconsCut(f, [&](int at, const Str& id) { Str x = iconCutName(n, at, id); for (int k = 2; !have.insert(lower(x)).second; k++) x = iconCutName(n, at, id + L" " + num(k)); return sysPackDir(pack) + L"\\" + x; }, w); r.added += (int)c.made.size(); if (c.bad) r.bad.push_back(f); r.full |= c.full; if (w.stop) { r.stopped = true; return r; } w.done++; continue;
         } Str n = leaf(f); if (have.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } Str e = PathFindExtension(n.c_str()), b = n.substr(0, n.size() - e.size()); if (b.size() > 120) b.resize(120); n = b + e; for (int k = 2; have.count(lower(n)); k++) n = b + L" (" + num(k) + L")" + e; have.insert(lower(n));
-        Str to = sysPackDir(pack) + L"\\" + n; if (!CopyFileEx(f.c_str(), to.c_str(), 0, 0, &w.halt, COPY_FILE_FAIL_IF_EXISTS)) { DWORD x = GetLastError(); if (w.stop) { r.stopped = true; return r; } if (x == ERROR_DISK_FULL || x == ERROR_HANDLE_DISK_FULL) r.full = true; else r.bad.push_back(f); } else { SetFileAttributes(to.c_str(), FILE_ATTRIBUTE_NORMAL); r.added++; } w.done++;
+        Str to = sysPackDir(pack) + L"\\" + n; if (in.own && CreateHardLink(to.c_str(), f.c_str(), 0)) r.added++; else if (!CopyFileEx(f.c_str(), to.c_str(), 0, 0, &w.halt, COPY_FILE_FAIL_IF_EXISTS)) { DWORD x = GetLastError(); if (w.stop) { r.stopped = true; return r; } if (x == ERROR_DISK_FULL || x == ERROR_HANDLE_DISK_FULL) r.full = true; else r.bad.push_back(f); } else { SetFileAttributes(to.c_str(), FILE_ATTRIBUTE_NORMAL); r.added++; } w.done++;
     }
     if (r.packs.size() == 1 && r.added) { SysAbout a = sysPackAbout(in.about); if (!a.name.empty()) writeSafe(sysPackDir(r.packs[0]) + L"\\Icon Pack.txt", L"[Icon Pack]\r\nName=" + a.name + L"\r\nMade By=" + a.by + L"\r\nAbout=" + a.about + L"\r\n"); }
     r.stopped = r.full; for (auto& p : r.packs) RemoveDirectory(sysPackDir(p).c_str()); r.packs.erase(std::remove_if(r.packs.begin(), r.packs.end(), [](const Str& p) { return !PathIsDirectory(sysPackDir(p).c_str()); }), r.packs.end()); return r;       // (only empty ones go)
+}
+// The dock's icon sets can be used here too, as most people add a version of Windows there first. Sets that came in together from one folder go as one
+// pack, unless more than one of them has Windows' own icons (such as XP in one folder and Windows 7 in the next).
+std::vector<SysSetChoice> sysSetChoices() {
+    std::vector<SetRow> rows = iconSetRows(); std::map<Str, int> styles; for (auto& r : rows) if (!r.group.empty()) styles[lower(r.group)] += r.style;
+    std::vector<SysSetChoice> v; std::map<Str, size_t> at;
+    for (auto& r : rows) {
+        bool together = !r.group.empty() && styles[lower(r.group)] <= 1; Str name = together ? r.group : r.name; auto i = at.find(lower(name)); if (!together || i == at.end()) { at[lower(name)] = v.size(); v.push_back({ name }); i = at.find(lower(name)); }
+        SysSetChoice& c = v[i->second]; if (r.style) c.sets.insert(c.sets.begin(), r.name), c.windows = true; else c.sets.push_back(r.name);       // the one with Windows' icons goes first, so its files keep their names
+    }
+    v.erase(std::remove_if(v.begin(), v.end(), [](const SysSetChoice& c) { return PathFileExists(sysPackDir(tidy(c.name)).c_str()) != 0; }), v.end()); return v;
+}
+SysImported sysImportSet(const SysSetChoice& c, IconWork& w) {
+    SysImport in; in.name = c.name; in.own = true;         // not through iconScan, which leaves StormDock's own copies alone. Its files get a second name rather than a copy:
+    // at once, and no room taken. No picture is ever changed where it lies
+    for (auto& s : c.sets) {
+        FoundFolder d; d.path = iconSetDir(s); WIN32_FIND_DATA f; HANDLE h = FindFirstFile((d.path + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (isPicture(f.cFileName) || isIconLibrary(f.cFileName))) d.files.push_back(d.path + L"\\" + f.cFileName); while (FindNextFile(h, &f)); FindClose(h);
+        std::sort(d.files.begin(), d.files.end(), byName); in.found.files += (int)d.files.size(); if (in.about.empty()) in.about = d.path; in.found.dirs.push_back(d);
+    }
+    SysImported r = sysImport(in, w); if (r.stopped) sysImportUndo(r); return r;
 }
 void sysImportUndo(const SysImported& r) { for (auto& p : r.packs) if (!p.empty()) clearFolder(sysPackDir(p)); }       // it made these folders itself, so all that's in them is its own copies
 std::vector<Str> sysPacksRemove(const std::vector<Str>& v) {

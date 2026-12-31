@@ -3,6 +3,7 @@
 1 ICON "../branding/stormdock-square.ico"
 2 ICON "../branding/stormdock-dark.ico"
 3 ICON "../branding/stormdock.ico"
+4 ICON "../branding/stormdock-note.ico"
 1 RT_MANIFEST "app.manifest"
 // What window skins need outside StormDock.exe: the part that goes into other programs, for both kinds, and the 32-bit helper
 10 RCDATA "../obj/StormSkin64.dll"
