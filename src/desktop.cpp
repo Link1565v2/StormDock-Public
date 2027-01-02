@@ -71,8 +71,10 @@ void deskPutBack(const Str& file, HWND to) {
 
 // ---- hiding them ----
 static bool alive(DWORD pid) { HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid); if (!p) return false; bool r = WaitForSingleObject(p, 0) == WAIT_TIMEOUT; CloseHandle(p); return r; }
+// EnableWindow tells the list, which then redraws itself; on Windows 10 that loses the wallpaper, leaving the desktop black. The style alone shuts it off
+static void shut(HWND list, bool on) { LONG_PTR s = GetWindowLongPtr(list, GWL_STYLE); SetWindowLongPtr(list, GWL_STYLE, on ? s | WS_DISABLED : s & ~(LONG_PTR)WS_DISABLED); if (!on) return; MSG m; PeekMessage(&m, 0, 0, 0, PM_NOREMOVE); DWORD it = GetWindowThreadProcessId(list, 0), me = GetCurrentThreadId(); if (AttachThreadInput(me, it, TRUE)) { if (GetFocus() == list) SetFocus(0); AttachThreadInput(me, it, FALSE); } }       // and it must not keep the keyboard
 static void showIcons(HWND list) {          // unless the user has Show Desktop Icons turned off in Explorer
-    RemoveProp(list, OWNER); RemoveProp(list, GUARD); EnableWindow(list, TRUE); DWORD off = 0, n = sizeof off; RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideIcons", RRF_RT_REG_DWORD, 0, &off, &n); if (!off) ShowWindow(list, SW_SHOWNA);
+    RemoveProp(list, OWNER); RemoveProp(list, GUARD); shut(list, false); DWORD off = 0, n = sizeof off; RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideIcons", RRF_RT_REG_DWORD, 0, &off, &n); if (!off) ShowWindow(list, SW_SHOWNA);
 }
 static Str eventName(DWORD pid, int serial, const wchar_t* what) { return L"Local\\StormDock Fences " + std::to_wstring(pid) + L" " + std::to_wstring(serial) + L" " + what; }
 
@@ -88,7 +90,7 @@ int guardMain(DWORD pid, int serial, bool started) {
         HWND a, b, list = 0; DWORD wait = INFINITE, n = 3; if (w[3]) { CloseHandle(w[3]); w[3] = 0; }
         if (deskWindows(a, b, list)) {
             DWORD who = (DWORD)(UINT_PTR)GetProp(list, OWNER); if (who && who != pid && (w[3] = OpenProcess(SYNCHRONIZE, FALSE, who)) != 0 && WaitForSingleObject(w[3], 0) == WAIT_TIMEOUT) { n = 4; wait = 1000; }      // another StormDock has them: wait for it to let go
-            else if (SetProp(list, OWNER, (HANDLE)(UINT_PTR)pid)) { SetProp(list, GUARD, (HANDLE)(UINT_PTR)GetCurrentProcessId()); EnableWindow(list, FALSE); ShowWindow(list, SW_HIDE); SetEvent(on); tries = 0; SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1); }
+            else if (SetProp(list, OWNER, (HANDLE)(UINT_PTR)pid)) { SetProp(list, GUARD, (HANDLE)(UINT_PTR)GetCurrentProcessId()); shut(list, true); ShowWindow(list, SW_HIDE); SetEvent(on); tries = 0; SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1); }
         } else if (++tries < 180) wait = 1000;               // Explorer is still starting
         DWORD r = WaitForMultipleObjects(n, w, FALSE, wait); if (r == WAIT_OBJECT_0 || r == WAIT_OBJECT_0 + 1 || r == WAIT_FAILED) break;
     }

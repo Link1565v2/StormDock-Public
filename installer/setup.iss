@@ -249,7 +249,7 @@ var
 begin
   Log('Opening ' + Exe);
   if IsAdmin then Exec(ExpandConstant('{win}\explorer.exe'), '"' + Exe + '"', '', SW_SHOWNORMAL, ewNoWait, Code)
-  else Exec(Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewNoWait, Code);
+  else Exec(Exe, '--as-before', ExtractFileDir(Exe), SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 // Only when it wasn't running before: one that was is opened again as Setup ends, whatever is ticked.
@@ -719,7 +719,7 @@ begin
   // (a silent update asks nothing, so it stays as it was)
   if Updating and not TasksSeen then Wanted := StartsNow else Wanted := WizardIsTaskSelected('startup');
   if Wanted then begin
-    RegWriteStringValue(HKCU, RunKey, 'StormDock', ExpandConstant('"{app}\StormDock.exe"'));
+    RegWriteStringValue(HKCU, RunKey, 'StormDock', ExpandConstant('"{app}\StormDock.exe" --as-before'));       // (it comes back as it was left, with or without the dock)
     if not StartsNow then RegDeleteValue(HKCU, ApprovedKey, 'StormDock');
   end else if not Updating or TasksSeen then RegDeleteValue(HKCU, RunKey, 'StormDock');
   if Updating and not SameFile(PrevDir, ExpandConstant('{app}')) then ClearFolder(PrevDir);
@@ -935,6 +935,20 @@ begin
     Log('Windows'' ' + What + ', from the .reg file: ' + IntToStr(Code));
 end;
 
+// Windows' accent colour, if StormDock was stopped before it could put that back.
+procedure PutAccentBack;
+var
+  Reg: String;
+  Code: Integer;
+begin
+  Reg := ExpandConstant('{userappdata}\StormDock\Put Back My Colour.reg');
+  if UsualRunning or not FileExists(Reg) then Exit;
+  if Exec(ExpandConstant('{app}\StormDock.exe'), '--accent-back', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    Log('Windows'' accent colour: put back')
+  else if Exec(ExpandConstant('{sys}\reg.exe'), 'import "' + Reg + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Windows'' accent colour, from the .reg file: ' + IntToStr(Code));
+end;
+
 procedure RemoveSenses(Dir, What: String);
 begin
   DelTree(Dir + '\' + What, True, True, True);
@@ -973,6 +987,8 @@ begin
     DeleteLike(Dir + '\Window Skins', '*.stormskin');
     RemoveDir(Dir + '\Window Skins');
     DeleteLike(Dir, 'window-skins.state');
+    DeleteLike(Dir, 'window-accent.state');
+    DeleteLike(Dir, 'Put Back My Colour.reg');
     RemoveDir(Dir);
   end;
   // The choice of folder stays for as long as there are backups in it, so StormDock finds them if it's installed again.
@@ -995,9 +1011,12 @@ begin
     PutIconsBack;
     PutSensesBack('Sounds');
     PutSensesBack('Cursors');
+    PutAccentBack;
     RemoveSkinParts;
     // Its own startup entry, not one for a copy kept somewhere else.
-    if RegQueryStringValue(HKCU, RunKey, 'StormDock', S) and SameFile(RemoveQuotes(S), ExpandConstant('{app}\StormDock.exe')) then begin
+    if not RegQueryStringValue(HKCU, RunKey, 'StormDock', S) then S := '';
+    StringChangeEx(S, ' --as-before', '', True);
+    if (S <> '') and SameFile(RemoveQuotes(S), ExpandConstant('{app}\StormDock.exe')) then begin
       RegDeleteValue(HKCU, RunKey, 'StormDock');
       RegDeleteValue(HKCU, ApprovedKey, 'StormDock');
     end;

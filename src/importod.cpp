@@ -32,11 +32,11 @@ bool importObjectDock(const Str& file, Config& out, Str& report) {
     for (int d = 1; d <= docks && c.docks.size() < DOCKS_MOST; d++) {
         Str D = std::to_wstring(d); auto& s = ini[L"settings" + D]; int n = _wtoi(s[L"group1count"].c_str()); DockCfg k = like; if (d > 1) { k.id = 0; k.name.clear(); }
         auto v = [&](const wchar_t* w, int def) { auto i = s.find(w); return i == s.end() || i->second.empty() ? def : _wtoi(i->second.c_str()); };
-        k.size = std::min(128, std::max(16, v(L"sizenormal", k.size))); k.zoom = std::min(256, std::max(k.size, v(L"sizezoom", k.zoom)));
+        k.size = std::min(128, std::max(16, v(L"sizenormal", k.size))); int z = v(L"sizezoom", 0); if (z > 0) { k.zoomPx = std::min<int>(ZOOM_PX_MOST, std::max(k.size, z)); k.zoom = 0; }       // pixels, as in StormDock's own older files
         k.edge = std::min(3, std::max(0, v(L"dockposition", k.edge)));                     // same numbers as Windows: left, top, right, bottom
         k.mode = v(L"autohide", 0) ? MODE_AUTOHIDE : v(L"reserveedge", 0) ? MODE_VISIBLE : MODE_ONTOP;
         k.showDelay = std::min(3000, std::max(0, v(L"autohideshowdelay", k.showDelay))); k.spacing = 0; k.zoomOn = true; if (haveGs) k.locked = gs[L"settings"][L"dragginglocked"] == L"1";
-        Str bg = lower(ini[L"appearance" + D][L"background"]); if (bg.find(L"aero glass") != Str::npos) k.glass = glassPreset(0);
+        Str bg = lower(ini[L"appearance" + D][L"background"]); if (bg.find(L"aero glass") != Str::npos) k.glass = glassPreset(0), k.matchFence = 0;
         for (int g = 1; g <= 50; g++) {                                                         // tabbed docks hold several groups
             int m = g == 1 ? n : _wtoi(s[L"group" + std::to_wstring(g) + L"count"].c_str()); if (!m) { if (g > 1) break; continue; }
             for (int q = 1; q <= m; q++) {

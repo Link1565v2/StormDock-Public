@@ -161,10 +161,10 @@ static const std::vector<SkinLook>& looksMeasured() { static const std::vector<S
         {{0xDCDFE4,0xEAEDF2,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{0xF0F3F8,0xF0F3F8,0xF0F3F8},{{0,0xF0F3F8},{1000,0xF0F3F8}}},
         {0x5B6473,0x6B7B84,0x6B7B84,0xB7CBE3}, {{0xFFFFFF,0x8397AF},{0xFFFFFF,0x8397AF},{0xFFFFFF,0x8397AF}} }
 }; return v; }
-static void ourBlock(SkinBlock& b, const OurSkin& o) { for (auto* v : { b.first, b.last, b.left, b.right }) for (int i = 0; i < 3; i++) v[i] = ourColour(o, v[i]); for (auto& m : b.mid) m.c = ourColour(o, m.c); }
+template<class F> static void eachColour(SkinBlock& b, F f) { for (auto* v : { b.first, b.last, b.left, b.right }) for (int i = 0; i < 3; i++) v[i] = f(v[i]); for (auto& m : b.mid) m.c = f(m.c); }
 static const std::vector<SkinLook>& skinLooks() {        // and StormDock's own colourings of them
     static const std::vector<SkinLook> v = withOurs(looksMeasured(), [](SkinLook& l, const OurSkin& o) {
-        SkinBlock flash = l.task[3]; for (SkinBlock* b = &l.bar; b <= &l.foot; b++) ourBlock(*b, o); for (auto& c : l.sign) c = ourColour(o, c); for (auto& g : l.grip) for (auto& c : g) c = ourColour(o, c); if (!o.purple) return;
+        SkinBlock flash = l.task[3]; for (SkinBlock* b = &l.bar; b <= &l.foot; b++) eachColour(*b, [&](UINT32 c) { return o.day && b >= l.thumb && b < l.push + 3 ? ourSlide(o, c) : o.day && (b == &l.foot || b >= l.head && b < l.head + 3) ? ourStrip(o, c, b == &l.head[1] ? .06 : b == &l.head[2] ? .03 : 0) : b >= l.head ? ourInner(o, c) : b >= l.start && b < l.task ? ourTint(o, c) : ourColour(o, c); }); for (auto& c : l.sign) c = o.day ? ourGround(o, &c == &l.sign[3] ? .42 : .1, 1.5) : ourTint(o, c); for (auto& g : l.grip) for (auto& c : g) c = o.day ? ourSlide(o, c) : ourInner(o, c); if (!o.purple) return;
         auto amber = [](UINT32 c) { return ourTone(36, .97, ourLight(c) * .86); }; for (auto* e : { flash.first, flash.last, flash.left, flash.right }) for (int i = 0; i < 3; i++) e[i] = amber(e[i]); for (auto& m : flash.mid) m.c = amber(m.c); l.task[3] = flash;        // wants attention: dark enough for white words
     }); return v;
 }

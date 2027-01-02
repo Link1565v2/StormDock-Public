@@ -1,5 +1,6 @@
 // The bar. "u" runs from 0 at the side facing the desktop to 1 at the screen edge, so every edge gets the same light.
 #include "common.h"
+UINT32 sevenGlass(UINT32 behind, UINT32 tint, int strength, bool on); Pix glassStripesOver(POINT at, int w, int h, float q, bool vista), glassCorners(int w, int h, float k, bool vista);        // skins.cpp
 
 float shadowReach() { return 10; }
 
@@ -20,12 +21,36 @@ Glass glassPreset(int n) {
     case 13: set(SURF_GLASS, false, 0xDCE9F7, 0x24517F, 42, 0, 0, 50, 25, 0); break;
     case 14: set(SURF_GLASS, true, 0xEEF4FA, 0xFFFFFF, 46, 35, 30, 50, 45, 3); break;
     case 15: set(SURF_GLOSS, false, 0x202428, 0x5A6168, 92, 0, 40, 45, 55, 10); break;
+    case 16: set(SURF_FLAT, false, 0xF3F3F3, -1, 84, 60, 0, 50, 45, 8); break;
+    case 17: set(SURF_FLAT, false, 0x202020, -1, 84, 60, 0, 50, 55, 8); break;
+    case 18: set(SURF_FLAT, false, 0xE6E6E6, -1, 86, 50, 0, 50, 30, 0); break;
+    case 19: set(SURF_FLAT, false, 0x1A1A1A, -1, 86, 50, 0, 50, 40, 0); break;
+    case 20: set(SURF_SEVEN, false, 0x74B8FC, -1, 38, 45, 50, 50, 60, 6); break;
+    case 21: set(SURF_SEVEN, false, 0x1C242E, -1, 52, 45, 50, 50, 60, 6); break;
+    case 22: set(SURF_VISTA, false, 0x409EFE, -1, 27, 45, 50, 50, 60, 6); break;
+    case 23: set(SURF_VISTA, false, 0x0A0E12, -1, 48, 45, 50, 50, 60, 6); break;
+    case 24: set(SURF_XP, false, 0x245DDB, 0x0831D9, 100, 0, 50, 50, 40, 7); break;
+    case 25: set(SURF_XP, false, 0x1E3566, 0x0831D9, 100, 0, 50, 50, 50, 7); break;
+    case 26: set(SURF_XP, false, 0xADBD85, 0x758D5E, 100, 0, 50, 50, 40, 7); break;
+    case 27: set(SURF_XP, false, 0x434D2E, 0x758D5E, 100, 0, 50, 50, 50, 7); break;
+    case 28: set(SURF_XP, false, 0xBBBDCD, 0x66667E, 100, 0, 50, 50, 40, 7); break;
+    case 29: set(SURF_XP, false, 0x44454F, 0x66667E, 100, 0, 50, 50, 50, 7); break;
+    case 30: set(SURF_GREY, false, 0xD4D0C8, 0x0A246A, 100, 0, 50, 50, 0, 0); break;
+    case 31: set(SURF_GREY, false, 0x302F2D, 0x0A246A, 100, 0, 50, 50, 0, 0); break;
+    case 32: set(SURF_GREY, false, 0xC0C0C0, 0x000080, 100, 0, 50, 50, 0, 0); break;
+    case 33: set(SURF_GREY, false, 0x2B2B2B, 0x000080, 100, 0, 50, 50, 0, 0); break;
+    case 34: set(SURF_GREY, false, 0xC0C0C0, 0x000080, 100, 0, 0, 50, 0, 0); break;
+    case 35: set(SURF_GREY, false, 0x2B2B2B, 0x000080, 100, 0, 0, 50, 0, 0); break;
+    case 36: set(SURF_THREE, false, 0xC0C0C0, 0x000080, 100, 0, 0, 50, 0, 0); break;
+    case 37: set(SURF_THREE, false, 0x2B2B2B, 0x000080, 100, 0, 0, 50, 0, 0); break;
     }
+    if (n > 15 && n <= GLASS_LAST) g.dark = n & 1;
     return g;
 }
 const GlassTheme glassThemes[] = { { 0, L"Aero", 0 },
     { 3, L"Blue Glass Tray", 1 },{ 4, L"Silver Tray", 1 },{ 5, L"Black Tray", 1 },{ 6, L"Brushed Metal Tray", 1 },{ 7, L"Wooden Tray", 1 },{ 8, L"Carbon Fibre", 1 },{ 9, L"White Gloss", 1 },{ 10, L"Blue Gloss", 1 },
-    { 11, L"Crystal", 2 },{ 12, L"Black Crystal", 2 },{ 13, L"Clear Line", 2 },{ 14, L"Glass Shelf", 2 },{ 15, L"Black Gloss", 2 } };
+    { 11, L"Crystal", 2 },{ 12, L"Black Crystal", 2 },{ 13, L"Clear Line", 2 },{ 14, L"Glass Shelf", 2 },{ 15, L"Black Gloss", 2 },
+    { 16, L"Windows 11", 3 },{ 17, L"Windows 11 Dark Mode", 3 },{ 18, L"Windows 10", 3 },{ 19, L"Windows 10 Dark Mode", 3 },{ 20, L"7 Aero", 3 },{ 21, L"7 Aero Dark Mode", 3 },{ 22, L"Vista Aero", 3 },{ 23, L"Vista Aero Dark Mode", 3 },{ 24, L"XP Blue", 3 },{ 25, L"XP Blue Dark Mode", 3 },{ 26, L"XP Olive", 3 },{ 27, L"XP Olive Dark Mode", 3 },{ 28, L"XP Silver", 3 },{ 29, L"XP Silver Dark Mode", 3 },{ 30, L"Windows 2000", 3 },{ 31, L"Windows 2000 Dark Mode", 3 },{ 32, L"98 And ME", 3 },{ 33, L"98 And ME Dark Mode", 3 },{ 34, L"95 And NT", 3 },{ 35, L"95 And NT Dark Mode", 3 },{ 36, L"Windows 3.x", 3 },{ 37, L"Windows 3.x Dark Mode", 3 } };
 const int glassThemeCount = (int)(sizeof glassThemes / sizeof *glassThemes);
 const wchar_t* glassName(int p) { for (auto& t : glassThemes) if (t.id == p) return t.name; for (auto& t : cfg.themes) if (t.id == p) return t.name.c_str(); return L"Your Own"; }
 
@@ -91,6 +116,7 @@ static ComPtr<ID2D1Geometry> trayPath(ID2D1RenderTarget* t, const std::vector<D2
 
 static UINT32 rgbOf(COLORREF c) { return GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c); }
 static UINT32 darker(UINT32 c, float k) { return (UINT32)((c >> 16 & 255) * k) << 16 | (UINT32)((c >> 8 & 255) * k) << 8 | (UINT32)((c & 255) * k); }
+#include "glasswindows.h"
 void glassPanel(ID2D1RenderTarget* t, D2D1_RECT_F r, const Glass& g, float k) {
     ComPtr<ID2D1SolidColorBrush> b; t->CreateSolidColorBrush(col(rgbOf(glassTint(g)), g.intensity * 2.55f), &b); if (b) t->FillRectangle(r, b.Get()); surface(t, r, g, false, std::min(1.f, g.intensity / 60.f));
     float sn = g.shine / 50.f, h = r.bottom - r.top; if (sn <= 0) return; auto st = [](float p, UINT32 c, float a) { return D2D1::GradientStop(p, col(c, a)); }; auto fill = [&](ComPtr<ID2D1Brush> q) { if (q) t->FillRectangle(r, q.Get()); };
@@ -100,10 +126,11 @@ void glassPanel(ID2D1RenderTarget* t, D2D1_RECT_F r, const Glass& g, float k) {
 }
 
 // The inside of the glass at the dock's full possible length. Kept between frames: only the outline changes while icons zoom.
-ComPtr<ID2D1Bitmap> glassFace(ID2D1RenderTarget* rt, D2D1_RECT_F bar, int edge, bool floating, const Glass& g, ID2D1Bitmap* behind, D2D1_RECT_F at) {
+ComPtr<ID2D1Bitmap> glassFace(ID2D1RenderTarget* rt, D2D1_RECT_F bar, int edge, bool floating, const Glass& g, ID2D1Bitmap* behind, D2D1_RECT_F at, const GlassSpot* spot) {
     if (!floating) runPast(bar, edge, g); ComPtr<ID2D1BitmapRenderTarget> t; ComPtr<ID2D1Bitmap> out; float ox = bar.left, oy = bar.top; D2D1_RECT_F all = { 0, 0, bar.right - ox, bar.bottom - oy };
     if (FAILED(rt->CreateCompatibleRenderTarget(D2D1::SizeF(all.right, all.bottom), &t))) return out; bool across = edge == ABE_LEFT || edge == ABE_RIGHT; float T = across ? all.right : all.bottom, sn = g.shine / 50.f;
     t->BeginDraw(); t->Clear(D2D1::ColorF(0, 0)); if (behind) t->DrawBitmap(behind, D2D1::RectF(at.left - ox, at.top - oy, at.right - ox, at.bottom - oy), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if (glassOfWindows(g)) { auto q = [&](float d) { return edge == ABE_BOTTOM ? D2D1::Point2F(0, d) : edge == ABE_TOP ? D2D1::Point2F(0, T - d) : edge == ABE_LEFT ? D2D1::Point2F(T - d, 0) : D2D1::Point2F(d, 0); }; winBar(t.Get(), all, q(0), q(T), g, behind != 0, spot); if (SUCCEEDED(t->EndDraw())) t->GetBitmap(&out); return out; }
     COLORREF c = glassTint(g); ComPtr<ID2D1SolidColorBrush> b; t->CreateSolidColorBrush(col(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c), g.classic && g.intensity == 39 ? 100.f : g.intensity * 2.55f), &b); t->FillRectangle(all, b.Get()); surface(t.Get(), all, g, across, std::min(1.f, g.intensity / 60.f));
     auto pt = [&](float s, float d) { return edge == ABE_BOTTOM ? D2D1::Point2F(s, d) : edge == ABE_TOP ? D2D1::Point2F(s, T - d) : edge == ABE_LEFT ? D2D1::Point2F(T - d, s) : D2D1::Point2F(d, s); };
     auto st = [](float p, UINT32 c, float a) { return D2D1::GradientStop(p, col(c, a)); }; auto fill = [&](ComPtr<ID2D1Brush> q) { if (q) t->FillRectangle(all, q.Get()); };
@@ -136,6 +163,7 @@ void drawGlass(ID2D1RenderTarget* t, D2D1_RECT_F bar, D2D1_RECT_F whole, int edg
         else { static const BYTE a[] = { 42, 32, 24, 18, 13, 9, 6, 3 }; for (int i = 0; i < 8; i++) t->DrawRoundedRectangle(grow(i + .5f), pen(0, a[i] * sh), 1); }
     }
     if (face) { ComPtr<ID2D1BitmapBrush> f; t->CreateBitmapBrush(face, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR), D2D1::BrushProperties(1, D2D1::Matrix3x2F::Translation(whole.left, whole.top)), &f); if (f) t->FillRoundedRectangle(grow(0), f.Get()); }
+    if (bo > 0 && glassOfWindows(g)) { winEdge(t, bar, r, g); return; }
     if (bo > 0) {
         auto in = [&](float n) { auto q = grow(-n); q.radiusX = q.radiusY = std::max(0.f, r - n); return q; };
         if (g.rim >= 0) {
@@ -155,5 +183,5 @@ void drawSeparator(ID2D1RenderTarget* t, float at, D2D1_RECT_F bar, int edge, co
         ComPtr<ID2D1SolidColorBrush> b; t->CreateSolidColorBrush(col(c, al), &b);
         t->FillRectangle(across ? D2D1::RectF(d0, x, d1, x + 1) : D2D1::RectF(x, d0, x + 1, d1), b.Get());
     };
-    if (g.classic) line(at, 0x71797E, 254); else { line(at, 0x152534, 110); line(at + 1, 0xFFFFFF, 90); }
+    if (g.surface == SURF_GREY || g.surface == SURF_THREE) { const WinLook o = winLook(g); line(at, o.dim, 255); line(at + 1, o.lit, 255); } else if (g.surface == SURF_FLAT) line(at, winLook(g).edge, 255); else if (g.classic) line(at, 0x71797E, 254); else { line(at, 0x152534, 110); line(at + 1, 0xFFFFFF, 90); }
 }

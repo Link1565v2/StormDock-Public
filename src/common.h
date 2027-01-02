@@ -55,7 +55,7 @@ struct Item {
     bool net = false, offline = false, checking = false; double hopAt = 0;       // on another PC; that PC isn't answering; an answer is on its way
 };
 
-enum { SURF_GLASS, SURF_GLOSS, SURF_METAL, SURF_CARBON, SURF_WOOD };
+enum { SURF_GLASS, SURF_GLOSS, SURF_METAL, SURF_CARBON, SURF_WOOD, SURF_SEVEN, SURF_VISTA, SURF_XP, SURF_GREY, SURF_THREE, SURF_FLAT };       // from SURF_SEVEN on: as Windows itself looks, in glasswindows.h
 struct Glass {
     int preset = 0;                 // a theme's number (see glassThemes), 2 when changed by hand, or OWN_THEME and up for one of the person's own
     COLORREF tint = RGB(0x50, 0x7A, 0x9E);
@@ -64,6 +64,7 @@ struct Glass {
     bool classic = false;           // the grey border and shadow of the ObjectDock theme
     int surface = SURF_GLASS, rim = -1;       // rim: the outline's colour 0xRRGGBB, or -1 for the usual one
     bool tray = false;              // a slanted tray, wider at the screen edge (the dock only)
+    bool dark = false;              // a dark mode of one of Windows' looks: the accent colour is taken darker too
 };
 enum { OWN_THEME = 100 };
 struct OwnTheme { int id = 0; Str name; Glass g; };
@@ -76,7 +77,7 @@ struct Fence {
     Str folder;                     // set: shows what is in this folder instead of desktop icons
     int x = 40, y = 40, w = 340, h = 260;
     bool rolled = false;
-    int theme = -1, colour = -1, opacity = -1;        // -1: as set for all fences; else a theme's number (not 2), 0xRRGGBB and a percentage
+    int theme = -1, colour = -1, opacity = -1;        // -1: as set for all fences; else a theme's number (not 2), 0xRRGGBB (or -2, Windows' accent colour) and a percentage
     int sort = 0;                   // 0 by hand, 1 name, 2 type, 3 newest first
     int rules = 0; Str match;       // kinds of new icon it takes (FK_), and names such as *.pdf;*.docx
     std::vector<Str> items;         // desktop icons in it, by path
@@ -94,13 +95,16 @@ struct DockCfg {
     int edge = ABE_BOTTOM, mode = MODE_AUTOHIDE;
     bool primary = true;            // follow the primary screen, else the one named in monitor
     Str monitor;
-    int size = 48, zoom = 80, spread = 25, spacing = 4, sepWidth = 45, gap = 0;
+    int size = 48, zoom = 167, zoomPx = 80, spread = 25, spacing = 4, sepWidth = 45, gap = 0;
+    // zoom: how big icons grow, as a percentage of the size they are drawn at. 0 = only zoomPx is known, from a version that kept pixels: the
+    // dock works the percentage out for its screen, so it looks as it did. zoomPx: the same in pixels, as last drawn, for those versions to read
     bool zoomOn = true, locked = false, labels = true, indicators = false, hideFull = true, bounce = true, puff = true;
     int showDelay = 150, hideDelay = 400;
     Str labelFont;                  // names above the icons; "" = Segoe UI
     int labelSize = 13, labelWeight = 600, labelStretch = 5; bool labelItalic = false, labelBox = true;
     int labelText = 0xFFFFFF, labelBack = 0x1C1A16;     // 0xRRGGBB
     Glass glass;
+    int matchFence = 0;             // copies the fences' look: -1 what all fences share, else one fence's number. glass holds the copy
     std::vector<Item> items;
 };
 enum { DOCKS_MOST = 20 };
@@ -108,6 +112,7 @@ enum { DOCKS_MOST = 20 };
 struct Config {
     std::vector<DockCfg> docks;     // in order: where several share a screen edge, the first is nearest to it
     bool gpu = true;
+    bool askUpdated = true;         // after Windows was updated, themes and fences wait until they are turned on
     int updates = 1;                // 0 off, 1 tell me first, 2 install automatically
     int accent = -1;                // 0xRRGGBB, or -1 for StormDock's own
     std::map<int, Str> winIcons;    // icons chosen one by one for Windows' own things, by number in imageres.dll; these beat iconStyle
@@ -119,8 +124,8 @@ struct Config {
     int fenceDock = 0;              // which dock's glass; 0, or one that's gone, means the first
     TextLook fenceTitle{ L"", 13, 600 }, fenceNames;
     std::vector<Fence> fence; std::vector<LooseIcon> loose; std::vector<FenceLayout> layouts;
-    bool startOn = false, startKey = true, startButton = true, startAtButton = true, startSeeded = false; int startLook = 0; std::vector<std::pair<Str, Str>> startPins; std::vector<Str> startHide;      // the Start menu. startLook: 0 goes by the window skin, 1 Windows 7, 2 Windows XP, 3 Vista, 4 Windows 98. startPins: what opens it, and its name
-    bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinPins = true, skinRows = true, skinInside = true, skinControls = false; std::vector<Str> skinPlain; Str skinStart; int skinStartHigh = 0; bool skinSaid = false; Str skin = L"xp-blue", skinDark; std::vector<std::pair<Str, Str>> skinFor; std::vector<Str> skinSkip, skinJust;      // window skins: which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on. skinDark: the look while Windows is dark, "" for the same one. skinFor: programs with a look of their own, and which
+    bool startOn = false, startKey = true, startButton = true, startAtButton = true, startSeeded = false; int startLook = 0; std::vector<std::pair<Str, Str>> startPins; std::vector<Str> startHide;      // the Start menu. startLook: 0 goes by the window skin, 1 Windows 7, 2 Windows XP, 3 Vista, 4 Windows 98, 5 Windows 10, 6 Windows 11, 7 Windows 95, 8 NT, 9 ME, 10 Windows 2000, 11 Windows 3.x. startPins: what opens it, and its name
+    bool skins = false, skinOnly = false; int skinOthers = 2; bool skinBar = true, skinBarTall = false, skinPins = true, skinSpread = true, skinSelf = true, skinAccent = true, skinRows = true, skinInside = true, skinOld = true, skinSteps = false, skinTint = false, skinTintGrey = false, skinControls = false; std::vector<Str> skinPlain, skinNoSpread; Str skinStart, skinLogo; int skinStartHigh = 0, skinLogoSize = 100; int skinBtn = -1, skinClose = -1, skinOpen = -1; bool skinSaid = false; Str skin = L"xp-blue", skinDark; std::vector<std::pair<Str, Str>> skinFor; std::vector<Str> skinSkip, skinJust;      // window skins: skinOpen: which of the list's sections are open, a bit each, -1 for only the one in use. skinBtn, skinClose: a colour for the minimise and maximise buttons, and for Close, whatever the look. -1 for the look's own. Which look (skinSaid: the file said so, rather than saying nothing), and the programs to leave out, or (skinOnly) the only ones to use it on. skinDark: the look while Windows is dark, "" for the same one. skinFor: programs with a look of their own, and which
 };
 
 struct Accent { UINT32 accent, ink, logo; };        // as shown on the dark windows: the colour, text on it, the logo's bolt
@@ -162,6 +167,7 @@ bool dockShares(int id);                            // another dock is on the sa
 void dockMove(int id, int by);                      // changes places with the next one on that edge: -1 nearer to the edge, 1 further in
 void dockFillIn(Config&);                           // gives every dock a number and a name of its own
 int dockFreeEdge(const Config&, const DockCfg& on, bool& found);      // an edge of its screen that no dock is on
+void looksMatch();                                 // docks that copy the fences' look take it again
 const Glass& fenceDockGlass();                      // the glass fences match
 bool dockTooMany(HWND owner);
 
@@ -192,6 +198,7 @@ int iconSetsInUse(const std::vector<Str>& names);                  // how many d
 extern ComPtr<IWICImagingFactory> wic;
 Pix resizePix(const Pix&, int w, int h);
 bool loadIconFile(const Str& spec, int want, Pix&);
+void linkArrow(Pix&);
 int iconCount(const Str& file);
 bool loadItemPix(const Item&, const Str& style, bool full, int want, Pix&, bool& missing, bool reach = true);     // reach false: judge by the name, don't touch the network
 bool loadThumb(const Str& file, int want, Pix&);     // the small picture Windows keeps of a photo or video
@@ -202,13 +209,16 @@ bool isIconLibrary(const Str&);
 bool isPicture(const Str&);
 
 // glass.cpp
-ComPtr<ID2D1Bitmap> glassFace(ID2D1RenderTarget*, D2D1_RECT_F bar, int edge, bool floating, const Glass&, ID2D1Bitmap* behind, D2D1_RECT_F behindAt);
+struct GlassSpot { int x, y; float light; };         // where on the screen it starts, and how bright what is behind it is (0 to 1), for the glass of Windows 7 and Vista
+ComPtr<ID2D1Bitmap> glassFace(ID2D1RenderTarget*, D2D1_RECT_F bar, int edge, bool floating, const Glass&, ID2D1Bitmap* behind, D2D1_RECT_F behindAt, const GlassSpot* = 0);
+void glassWindow(ID2D1RenderTarget*, D2D1_RECT_F, float head, const Glass&, float scale, bool seen, GlassSpot);       // a whole fence in the look of Windows
+bool glassOfWindows(const Glass&), glassInk(const Glass&, bool heading, UINT32& ink); UINT32 glassSeven(const Glass&, UINT32 behind), greyIn(UINT32 grey, UINT32 accent);
 void drawGlass(ID2D1RenderTarget*, D2D1_RECT_F bar, D2D1_RECT_F whole, int edge, bool floating, const Glass&, ID2D1Bitmap* face);
 void drawSeparator(ID2D1RenderTarget*, float along, D2D1_RECT_F bar, int edge, const Glass&);
 COLORREF glassTint(const Glass&);
 Glass glassPreset(int);
-struct GlassTheme { int id; const wchar_t* name; int group; };        // group: 0 StormDock, 1 in the style of ObjectDock, 2 of RocketDock and RK Launcher
-extern const GlassTheme glassThemes[]; extern const int glassThemeCount; const int GLASS_LAST = 15;
+struct GlassTheme { int id; const wchar_t* name; int group; };        // group: 0 StormDock, 1 in the style of ObjectDock, 2 of RocketDock and RK Launcher, 3 of Windows itself
+extern const GlassTheme glassThemes[]; extern const int glassThemeCount; const int GLASS_LAST = 37;
 const wchar_t* glassName(int preset);
 void glassPanel(ID2D1RenderTarget*, D2D1_RECT_F, const Glass&, float scale);     // the inside of a fence
 float trayReach(const Glass&, float thick);         // how far a tray sticks out past the icons at each end
@@ -226,8 +236,10 @@ std::vector<Screen> screens();
 void dockCreate();
 void dockDestroy();
 void dockLayout();                                  // position, size or items changed
+int dockZoom(const DockCfg& d);                     // the zoom percentage, even where only pixels are known yet
+enum { ZOOM_MOST = 1600, ZOOM_PX_MOST = 256 };       // the largest percentage and zoomed size an older settings file can hold
 void dockReloadIcons();
-void dockRedraw();
+void dockRedraw(), dockWallpaper();
 void dockClosing(int dock, int at, bool separator);          // an icon is being taken out here: let the others slide together
 bool dockFrame();                                   // one animation step; false when there is nothing left to animate
 void dockWait();                                    // until the screen can take another frame
@@ -252,8 +264,18 @@ void openSettings(int page, int dock = 0);
 void openEditor(UINT itemId);
 void openPicker(HWND owner, const Str& current, std::function<void(const Str&)> done);
 bool uiMessage(MSG*);
+void skinAccentCheck(), skinAccentMoved(), skinAccentStop();        // Windows' accent colour, in accent.h
 void uiRefresh();
 bool uiOpen();
+void uiClose();
+
+// keep.cpp: themes and fences without the dock, and when they wait
+extern bool inBack;                                 // in the background: no dock, and no icon by the clock
+bool keepArg(const Str&); bool keepAsBefore(); bool keepRunArg(PWSTR* a, int n, int& code);
+void keepStart(), keepRunning(), keepExplorer(), keepGuard(), keepNoteShown();
+bool keepMessage(UINT, WPARAM);
+bool keepHeld(bool fences); Str keepWhy(); bool keepCanRelease(); void keepRelease();
+bool keepOffers(); Str keepName(); void keepGo(), keepLeave(), keepExit(HWND);
 bool askName(HWND owner, const Str& title, const Str& prompt, Str& value, std::function<Str(const Str&)> wrong = nullptr);      // wrong: what is the matter with a name, or "". What was typed stays
 
 // fences.cpp
@@ -317,7 +339,7 @@ bool haveStardockFences();
 void importStardockFences(HWND owner);
 
 // main.cpp
-void darkMenus();
+void darkMenus(bool light = false);
 void taskbarIcon(HWND); void taskbarApart(HWND, bool on);                                      // gives a window the logo that shows up on the taskbar, white or black
 void trayNote(const Str& title, const Str& text, int page = -1);      // page: the settings page a click on it opens
 void dockMenu(POINT, int dock = 0);                 // 0: from the tray icon
@@ -347,4 +369,5 @@ void updateFinish(HANDLE single);
 #define WM_APP_BAR (WM_APP + 5)
 #define WM_APP_SHOW (WM_APP + 6)
 #define WM_APP_RUNNING (WM_APP + 7)
+#define WM_APP_LIGHT (WM_APP + 9)       // how bright the wallpaper is, for docks of Windows 7's glass
 #define WM_APP_SECOND (WM_APP + 8)      // the second backup folder can't be written to

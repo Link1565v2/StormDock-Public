@@ -130,8 +130,9 @@ bool loadIconFile(const Str& spec0, int want, Pix& p) {
 }
 
 // Windows' own icon for something. A size an icon hasn't got comes back as a small icon in a big square, so step down until it fills it.
+static std::mutex shellLists;
 static bool shellIcon(const Str& target, int want, Pix& p, DWORD kind = 0) {      // kind: a file or folder known only by name
-    static std::mutex one; std::lock_guard<std::mutex> hold(one);       // its lists give blank pages when several threads ask at once
+    std::lock_guard<std::mutex> hold(shellLists);       // its lists give blank pages when several threads ask at once
     SHFILEINFO f{}; PIDLIST_ABSOLUTE id = 0; UINT_PTR ok; if (kind) ok = SHGetFileInfo(PathFindFileName(target.c_str()), kind, &f, sizeof f, SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX); else { if (FAILED(SHParseDisplayName(target.c_str(), 0, &id, 0, 0))) return false; ok = SHGetFileInfo((PCWSTR)id, 0, &f, sizeof f, SHGFI_PIDL | SHGFI_SYSICONINDEX); ILFree(id); } if (!ok) return false;
     for (int list : { SHIL_JUMBO, SHIL_EXTRALARGE, SHIL_LARGE }) {
         ComPtr<IImageList> l; HICON h = 0; Pix q; if (FAILED(SHGetImageList(list, IID_PPV_ARGS(&l))) || FAILED(l->GetIcon(f.iIcon, ILD_TRANSPARENT, &h)) || !h) continue; bool got = fromIcon(h, q); DestroyIcon(h); if (!got) continue; p = q;
@@ -139,6 +140,16 @@ static bool shellIcon(const Str& target, int want, Pix& p, DWORD kind = 0) {    
         if (std::max(x1 - x0, y1 - y0) > (list == SHIL_EXTRALARGE ? p.w * 69 / 100 : p.w * 45 / 100)) break;
     }
     if (!p.w) return false; p = fit(p, want); return true;
+}
+// The little arrow Windows lays over a shortcut, whichever picture it is set to, or none. Asked of Windows, so it is the one the desktop itself shows
+void linkArrow(Pix& p) {
+    if (p.w < 16 || p.w != p.h) return; Pix a; {
+        std::lock_guard<std::mutex> hold(shellLists); int n = SHGetIconOverlayIndex(0, IDO_SHGIOI_LINK), at = -1; if (n < 0) return; ComPtr<IImageList> l;
+        for (int list : { SHIL_LARGE, SHIL_EXTRALARGE, SHIL_JUMBO }) { ComPtr<IImageList> k; int w = 0, h = 0; if (SUCCEEDED(SHGetImageList(list, IID_PPV_ARGS(&k))) && SUCCEEDED(k->GetIconSize(&w, &h))) { l = k; if (w >= p.w) break; } }
+        HICON h = 0; if (!l || FAILED(l->GetOverlayImage(n, &at)) || at < 0 || FAILED(l->GetIcon(at, ILD_TRANSPARENT, &h)) || !h) return; bool ok = fromIcon(h, a); DestroyIcon(h); if (!ok) return;
+    }
+    if (a.w != p.w || a.h != p.h) a = resizePix(a, p.w, p.h); if (a.px.size() != p.px.size()) return;
+    for (size_t i = 0; i < p.px.size(); i++) { UINT32 s = a.px[i], d = p.px[i], k = 255 - (s >> 24), o = 0; for (int b = 0; b < 32; b += 8) { UINT32 v = (s >> b & 255) + ((d >> b & 255) * k + 127) / 255; o |= (v > 255 ? 255 : v) << b; } p.px[i] = o; }
 }
 bool typeIcon(const Str& ext, int want, Pix& p) { return shellIcon(L"a" + ext, want, p, FILE_ATTRIBUTE_NORMAL); }        // what Windows shows for a kind of file
 // The chosen icon set's picture for one of Windows' own icons, by its number in imageres.dll (or shell32.dll in older sets).

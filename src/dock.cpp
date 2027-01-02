@@ -1,6 +1,7 @@
 // The docks: layout, zoom, sliding in and out, mouse, drag and drop. Each dock on the screen is a Dock; what they share comes first.
 #include "common.h"
 #include "iconsets.h"
+#include "fullscreen.h"
 #include <set>
 #include <atomic>
 #include <mutex>
@@ -15,9 +16,9 @@ static const int NEAR_PAD = 4, FAR_PAD = 4;
 static HWND ghost, smoke;           // an icon being dragged, and the puff when it is let go. Only one is ever held
 static bool binFull = false; static long long binCount = 0; static bool ready = false; static UINT iconGens = 0, serials = 0;
 static int holdAll = 0; static std::map<int, int> holds;       // menus open for every dock, and for one
-enum { T_SHOW = 1, T_LEAVE, T_BIN, T_RUN, T_RETRY };
+enum { T_SHOW = 1, T_LEAVE, T_BIN, T_RUN, T_RETRY, T_ZOOM, T_SCALE, T_FULL, T_LIGHT };
 struct Dock; static std::vector<std::unique_ptr<Dock>> docks, gone; static Dock* dockFind(int id);
-static IDropTarget* dropTarget(int id, bool strip); static void runTimer(bool now);
+static IDropTarget* dropTarget(int id, bool strip); static void runTimer(bool now); static void fullSoon();
 static bool layoutAfresh = false;
 bool transparencyOn() { DWORD v = 1, n = sizeof v; RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"EnableTransparency", RRF_RT_REG_DWORD, 0, &v, &n); return v != 0; }
 
@@ -173,6 +174,12 @@ static void checkRunning() {        // once for all the docks
     }, hMain, 0)) runBusy = false;
 }
 
+// How bright the wallpaper is under a dock. Windows blurs what is behind by itself and doesn't say, so it is asked of the wallpaper, once and when that changes
+bool desktopPicture(Pix& o, POINT& at); void background(std::function<void()>); struct Bright { Pix p; POINT at{}; }; static Bright bright; static bool brightAsked = false;
+static void brightAsk() { brightAsked = true; HWND to = hMain; background([to] { auto* b = new Bright; if (desktopPicture(b->p, b->at) && b->p.w) blurPix(b->p, 4); if (!PostMessage(to, WM_APP_LIGHT, 0, (LPARAM)b)) delete b; }); }
+static float wallBright(const RECT& r) {
+    if (!brightAsked) brightAsk(); if (!bright.p.w) return .45f; double s = 0; int n = 0; for (int y = (r.top - bright.at.y) / 4; y < (r.bottom - bright.at.y) / 4; y += 3) for (int x = (r.left - bright.at.x) / 4; x < (r.right - bright.at.x) / 4; x += 3) if (x >= 0 && y >= 0 && x < bright.p.w && y < bright.p.h) { UINT32 v = bright.p.px[(size_t)y * bright.p.w + x]; s += (v >> 16 & 255) * .2126 + (v >> 8 & 255) * .7152 + (v & 255) * .0722; n++; } return n ? (float)(s / n / 255) : .45f;
+}
 struct Dock {
 int id = 0; UINT serial = 0; DockCfg& my() const { if (auto* d = dockBy(id)) return *d; static DockCfg none; none = DockCfg(); return none; }        // its settings, looked up each time as they can be replaced whole
 HWND wnd = 0, view = 0, strip = 0, back = 0;              // takes the mouse, shows the picture, wakes the dock, live blur
@@ -182,14 +189,14 @@ ComPtr<ID2D1DeviceContext> ctx; ComPtr<IDXGISwapChain2> chain; ComPtr<IDComposit
 HDC dc = 0; HBITMAP bmp = 0; void* bits = 0; int W = 0, H = 0;
 ComPtr<ID2D1RenderTarget> rt;
 Screen scr{}; RECT area{}, line{}, room{}; float dpi = 1;        // area: the screen, cut off where the dock starts. line: the same for where the pointer wakes it. room: what Windows keeps free for it
-int S = 48, Z = 80, barT = 56, len = 0, depth = 0; bool covered = false;       // covered: another dock always shows on this edge
+int S = 48, Z = 80, pct = 167, barT = 56, len = 0, depth = 0, pctLow = 0, pxOf = 0, sizeOf = 0; bool roomy = false; bool covered = false;       // covered: another dock always shows on this edge
 bool waiting = false;        // counting from when the pointer reached the edge, however much it moves along it
-float hoverTo = -1, hover = -1, zoomK = 0, slideK = 1, slideTo = 0; bool inside = false, tracking = false, shown = false, full = false, moving = false;
+float hoverTo = -1, hover = -1, zoomK = 0, slideK = 1, slideTo = 0; bool inside = false, tracking = false, shown = false, full = false, moving = false;        // full: a game or a film fills this screen
 int hot = -1, press = -1, dragging = -1, gapAt = -1; POINT pressAt{}; bool dropOver = false, visiting = false;       // visiting: an icon from another dock is held over this one
-Pix snap; ComPtr<ID2D1Bitmap> snapBmp, face; COLORREF faceTint = 0; int snapT = 0;
+Pix snap; ComPtr<ID2D1Bitmap> snapBmp, face; COLORREF faceTint = 0; int snapT = 0; Glass snapOf;
 bool barReg = false, reserved = false; UINT iconGen = 0; bool liveBlur = false;
 LARGE_INTEGER last{}; ULONGLONG lastMouse = 0; float atA = 0, atD = 0;        // the pointer, along and out from the edge
-Str lookWas, screenWas; Glass glassWas; int edgeWas = -1, sizedS = 0, sizedZ = 0, skinWas = 0; HMONITOR monWas = 0; RECT workWas{}, shapeNow{}; float paceOf = 0, speed = 0; double paceAt = 0;
+Str lookWas, screenWas; Glass glassWas; int edgeWas = -1, sizedS = 0, sizedZ = 0, skinWas = 0; HMONITOR monWas = 0; RECT workWas{}, placedIn{}, screenRect{}, shapeNow{}; float paceOf = 0, speed = 0, scaleWas = 0; double paceAt = 0;
 bool leaving = false; void leaveIn(int ms) { leaving = true; SetTimer(strip, T_LEAVE, ms, 0); }        // look in a moment whether an auto-hiding dock can go away again
 
 bool vert() { return my().edge == ABE_LEFT || my().edge == ABE_RIGHT; }
@@ -296,8 +303,9 @@ void takeSnap() {
 bool afloat() { return my().gap > 0 || my().glass.tray; }      // a tray shows its front edge even against the side of the screen
 ID2D1Bitmap* behind() {
     if (my().glass.blur == 0 || !snap.w || my().mode != MODE_AUTOHIDE || liveBlur) return 0;
+    if (my().glass.surface == SURF_SEVEN && (snapOf.intensity != my().glass.intensity || snapOf.surface != SURF_SEVEN || snapOf.tint != glassTint(my().glass))) snapBmp.Reset(); else if (my().glass.surface != SURF_SEVEN && snapOf.surface == SURF_SEVEN) snapBmp.Reset();
     if (!snapBmp) {
-        Pix p = snap; int r = std::max(1, (int)(.254f * barT * my().glass.blur / 100 / 4 + .5f)); blurPix(p, r);
+        Pix p = snap; int r = std::max(1, (int)(.254f * barT * my().glass.blur / 100 / 4 + .5f)); blurPix(p, r); snapOf = my().glass; snapOf.tint = glassTint(my().glass); if (snapOf.surface == SURF_SEVEN) for (auto& v : p.px) v = glassSeven(my().glass, v);
         rt->CreateBitmap(D2D1::SizeU(p.w, p.h), p.px.data(), p.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &snapBmp);
     }
     return snapBmp.Get();
@@ -328,11 +336,14 @@ void redraw() {
     if (!wnd || !shown || !surface()) return; LARGE_INTEGER a, b; QueryPerformanceCounter(&a); drawDock(); QueryPerformanceCounter(&b); if (testMode && moving && trace.size() < 5000) { trace.push_back({ b.QuadPart, b.QuadPart - a.QuadPart, hover }); }
 }
 bool sliding() { if (landK < 1) return true; for (float g : gaps) if (g > 0 && g < 1) return true; return false; }
+GlassSpot spotIs{}; const GlassSpot* spotOf() {       // where the dock is, and how bright it is there, for glass that goes by it
+    if (my().glass.surface != SURF_SEVEN && my().glass.surface != SURF_VISTA) return 0; RECT r; GetWindowRect(wnd, &r); auto q = box(0, (float)my().gap, (float)len, (float)my().gap + barT); spotIs = { (int)(r.left + q.left), (int)(r.top + q.top), .45f }; RECT at{ spotIs.x, spotIs.y, (LONG)(r.left + q.right), (LONG)(r.top + q.bottom) }; spotIs.light = wallBright(at); return &spotIs;
+}
 void drawDock() {
     layout(hover, zoomK); float off = slideK * (my().gap + barT + shadowReach()); auto R = [&](float a0, float d0, float a1, float d1) { return box(a0, d0 - off, a1, d1 - off); };
     rt->BeginDraw(); rt->Clear(D2D1::ColorF(0, 0));
     float out = trayReach(my().glass, (float)barT); D2D1_RECT_F bar = R(std::max(0.f, floorf(barA0) - out), (float)my().gap, std::min((float)len, ceilf(barA1) + out), (float)my().gap + barT);
-    if (!face || faceTint != glassTint(my().glass)) { faceTint = glassTint(my().glass); face = glassFace(rt.Get(), box(0, (float)my().gap, (float)len, (float)my().gap + barT), my().edge, afloat(), my().glass, behind(), box(0, 0, (float)len, (float)snapT)); }
+    if (!face || faceTint != glassTint(my().glass)) { faceTint = glassTint(my().glass); face = glassFace(rt.Get(), box(0, (float)my().gap, (float)len, (float)my().gap + barT), my().edge, afloat(), my().glass, behind(), box(0, 0, (float)len, (float)snapT), spotOf()); }
     drawGlass(rt.Get(), bar, R(0, (float)my().gap, (float)len, (float)my().gap + barT), my().edge, afloat(), my().glass, face.Get());
     int lab = -1; int n = 0;
     for (auto& s : slots) {
@@ -389,13 +400,29 @@ bool reserves() { return my().mode == MODE_VISIBLE && !testMode; }
 int rank() { return reserves() ? 0 : my().mode == MODE_AUTOHIDE ? 2 : 1; }
 bool beside(const Dock& k) { return &k != this && k.scr.id == scr.id && k.my().edge == my().edge; }       // on the same edge of the same screen
 int thick() { return my().gap * 2 + barT; }
+static float scaleOf(HMONITOR m) { UINT dx = 96, dy; typedef HRESULT(WINAPI* G)(HMONITOR, int, UINT*, UINT*); static auto g = (G)GetProcAddress(LoadLibrary(L"shcore.dll"), "GetDpiForMonitor"); if (g) g(m, 0, &dx, &dy); return dx / 96.f; }
+static int grown(int s, int percent) { return std::max(s, std::min<int>(ZOOM_PX_MOST, (s * percent + 50) / 100)); }        // an icon drawn at s, at its largest
+// The size icons are drawn at: the one that was set, or less if that's what it takes to fit the screen rather than run off it. big: how large one of a size grows
+template<class F> int fit(F big) {
+    int n = 0, sep = 0, was = S; for (auto& i : my().items) i.type == IT_SEPARATOR ? sep++ : n++;
+    for (S = my().size; S > 16; S--) if (n * (S + my().spacing) + sep * sepBase() + 2 * endPad() + (big(S) - S) * my().spread / 10.f <= len - 8) break;
+    std::swap(S, was); return was;
+}
+int fitZoomed(int percent) { return fit([&](int s) { return my().zoomOn ? grown(s, percent) : s; }); }
 void measure() {
-    scr = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(scr.h, &mi); UINT dx = 96, dy; typedef HRESULT(WINAPI* G)(HMONITOR, int, UINT*, UINT*); static auto g = (G)GetProcAddress(LoadLibrary(L"shcore.dll"), "GetDpiForMonitor"); if (g) g(scr.h, 0, &dx, &dy); dpi = dx / 96.f;
-    RECT m = mi.rcMonitor, w = mi.rcWork; area = m; len = vert() ? w.bottom - w.top : m.right - m.left; Z = my().zoomOn ? std::max(my().zoom, my().size) : my().size;
-    int n = 0, sep = 0; for (auto& i : my().items) i.type == IT_SEPARATOR ? sep++ : n++;
-    for (S = my().size; S > 16; S--) { float extra = my().zoomOn ? (Z - S) * my().spread / 10.f : 0; if (n * (S + my().spacing) + sep * sepBase() + 2 * endPad() + extra <= len - 8) break; }   // shrink to fit rather than run off the screen
+    scr = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(scr.h, &mi); dpi = scaleOf(scr.h);
+    RECT m = mi.rcMonitor, w = mi.rcWork; area = m; len = vert() ? w.bottom - w.top : m.right - m.left; sizes();
+}
+void sizes() {         // S, Z and barT, for the length there is
+    pct = my().zoom; if (!pct) { int px = std::max(my().zoomPx, my().size), s = fit([&](int) { return px; }), p = std::min<int>(ZOOM_MOST, (px * 100 + s / 2) / s);       // what the pixels come to on this screen, laid out as versions that kept them did
+        // On a screen too small for the dock that's more than was meant, and far too much back on a larger one. So it isn't noted until the icons are at their full size; till then the least so far is used
+        if (pxOf != my().zoomPx || sizeOf != my().size) { pxOf = my().zoomPx; sizeOf = my().size; pctLow = p; } pct = pctLow = std::min(pctLow, p); roomy = s == my().size; if (roomy) SetTimer(hMain, T_ZOOM, 3000, 0);
+    }
+    S = fitZoomed(pct); Z = my().zoomOn ? grown(S, pct) : S;
     barT = S + NEAR_PAD + FAR_PAD;
 }
+// A dock at the side is as long as the docks above and below it leave room for, which is only known once those have been placed. True when that changed something
+bool refit() { if (!vert()) return false; MONITORINFO mi{ sizeof mi }; if (!GetMonitorInfo(scr.h, &mi)) return false; int l = len, s = S, z = Z; len = mi.rcWork.bottom - mi.rcWork.top; sizes(); return l != len || s != S || z != Z; }
 // Docks on one edge sit in rows. Ones that keep windows away are nearest to it, then the others that always show, then the ones that hide;
 // within each of those they go by their order in the settings. rows: every dock in that order. again: ask Windows for the room afresh.
 void place(const std::vector<Dock*>& rows, bool again) {
@@ -407,7 +434,7 @@ void place(const std::vector<Dock*>& rows, bool again) {
         APPBARDATA a{}; a.uEdge = my().edge; a.rc = m; auto cut = [&] { if (my().edge == ABE_TOP) a.rc.bottom = a.rc.top + need; else if (my().edge == ABE_BOTTOM) a.rc.top = a.rc.bottom - need; else if (my().edge == ABE_LEFT) a.rc.right = a.rc.left + need; else a.rc.left = a.rc.right - need; };
         cut(); appbar(ABM_QUERYPOS, a); cut(); int own = 0, top = my().edge == ABE_BOTTOM ? skinBarTop(scr.h, own) : 0, low = top && a.rc.bottom == own ? top - own : 0;       // Windows only knows its own taskbar: sit on the shorter skinned one, and keep that much less room
         if (low) a.rc.top = std::min<LONG>(a.rc.top + low, a.rc.bottom - 1); appbar(ABM_SETPOS, a); edge = a.rc; edge.bottom += low; room = edge;
-    } else GetMonitorInfo(scr.h, &mi), edge = mi.rcWork;
+    } else GetMonitorInfo(scr.h, &mi), edge = mi.rcWork; placedIn = mi.rcWork;
     if (my().edge == ABE_TOP) area.top = edge.top; else if (my().edge == ABE_BOTTOM) area.bottom = edge.bottom; else if (my().edge == ABE_LEFT) area.left = edge.left; else area.right = edge.right; if (vert()) { area.top = w.top; area.bottom = w.bottom; }
     line = area; int in = 0; if (!want) for (Dock* k : rows) { if (k == this) break; if (beside(*k) && !k->reserves()) in += k->my().gap + k->barT + (int)(4 * dpi); }
     for (Dock* k : rows) if (!want && beside(*k) && k->reserves()) { (my().edge == ABE_TOP ? line.top : my().edge == ABE_BOTTOM ? line.bottom : my().edge == ABE_LEFT ? line.left : line.right) = my().edge == ABE_TOP ? k->area.top : my().edge == ABE_BOTTOM ? k->area.bottom : my().edge == ABE_LEFT ? k->area.left : k->area.right; break; }      // the pointer still wakes this one at the very edge
@@ -426,8 +453,19 @@ void showStrip(bool on) {
     SetWindowPos(strip, under ? under : HWND_TOPMOST, x, y, vert() ? t : a1 - a0, vert() ? a1 - a0 : t, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
+bool away() { return full && my().hideFull; }
+// Looks whether a full-screen program is there now, and puts the dock away for it or brings it back.
+void lookFull() {
+    bool was = away(); full = screenFilled(scr.h); if (away() == was) return;
+    if (away()) { shown = false; moving = false; showWindows(false); showStrip(false); runTimer(false); fullSoon(); } else if (my().mode == MODE_AUTOHIDE) showStrip(true); else showDock(false);
+}
+// Puts the edge back over a window that stays on top and has come to lie over it
+void overAll() {
+    RECT a, b, c; if (covered || !IsWindowVisible(strip) || !GetWindowRect(strip, &a)) return;
+    for (HWND h = GetWindow(strip, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) if (IsWindowVisible(h) && GetWindowThreadProcessId(h, 0) != GetCurrentThreadId() && GetWindowRect(h, &b) && IntersectRect(&c, &a, &b)) { SetWindowPos(strip, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); return; }
+}
 void showDock(bool now) {
-    if (full && my().hideFull) return; KillTimer(strip, T_SHOW); waiting = false; if (shown && slideTo == 0) return;
+    lookFull(); if (away()) return; KillTimer(strip, T_SHOW); waiting = false; if (shown && slideTo == 0) return;
     if (!shown) {
         stack(zpos()); if (my().mode == MODE_AUTOHIDE) takeSnap(); shown = true; slideK = now ? 0.f : 1.f; hover = hoverTo = -1; zoomK = 0; hot = -1; inside = false; tracking = false;
         for (auto& i : my().items) if (i.missing || i.net) loadOne(i, true); shown = true; runTimer(my().indicators);
@@ -435,14 +473,14 @@ void showDock(bool now) {
     slideTo = 0; moving = true; QueryPerformanceCounter(&last); redraw(); showWindows(true); showStrip(false);
 }
 void hideDock(bool now) {
-    if (!shown) { showStrip(my().mode == MODE_AUTOHIDE && !(full && my().hideFull)); return; }
+    if (!shown) { showStrip(my().mode == MODE_AUTOHIDE && !away()); return; }
     slideTo = 1; moving = true; QueryPerformanceCounter(&last); if (now) { slideK = 1; frame(); }
 }
 
 // True when a setting that shows on the dock itself is not what it was the last time: only those bring an auto-hidden dock out.
 bool lookChanged() {
     Str s; auto n = [&](int v) { s += std::to_wstring(v) + L"|"; }; auto t = [&](const Str& v) { s += v + L"|"; }; n(my().edge); n(my().mode); n(my().primary); t(my().monitor); n(my().size); n(my().spacing); n(my().sepWidth); n(my().gap); n(my().indicators);
-    n(my().zoomOn); if (my().zoomOn) { n(my().zoom); n(my().spread); } n(my().labels); if (my().labels) { t(my().labelFont); n(my().labelSize); n(my().labelWeight); n(my().labelStretch); n(my().labelItalic); n(my().labelBox); n(my().labelText); if (my().labelBox) n(my().labelBack); }
+    n(my().zoomOn); if (my().zoomOn) { n(pct); n(my().spread); } n(my().labels); if (my().labels) { t(my().labelFont); n(my().labelSize); n(my().labelWeight); n(my().labelStretch); n(my().labelItalic); n(my().labelBox); n(my().labelText); if (my().labelBox) n(my().labelBack); }
     t(cfg.iconStyle); for (auto& w : cfg.winIcons) { n(w.first); t(w.second); } for (auto& i : my().items) { n(i.type); t(i.title); t(i.target); t(i.icon); t(i.iconFull); }
     bool ch = !lookWas.empty() && (s != lookWas || !sameGlass(glassWas, my().glass)); lookWas = s; glassWas = my().glass; return ch;
 }
@@ -458,11 +496,11 @@ void settle() {
         typedef BOOL(WINAPI* F)(HWND, D*); if (auto f = (F)GetProcAddress(GetModuleHandle(L"user32"), "SetWindowCompositionAttribute")) f(back, &d);
     } else if (!liveBlur && back) { DestroyWindow(back); back = 0; }
     if (sizedS != S || sizedZ != Z) { bool first = !sizedS; sizedS = S; sizedZ = Z; if (first) reload(); else SetTimer(strip, T_RETRY, 200, 0); } runTimer(my().indicators && shown);
-    if (full && my().hideFull) { shown = false; showWindows(false); showStrip(false); return; }
+    full = screenFilled(scr.h); if (away()) { shown = false; showWindows(false); showStrip(false); fullSoon(); return; }
     bool hides = my().mode == MODE_AUTOHIDE; if (hides && !held_() && !shown) { if (look) showDock(false); else showStrip(true); } else if (!shown) showDock(true); else { if (look || !hides) { if (slideTo) animate(); slideTo = 0; } redraw(); showWindows(true); showStrip(false); }
     if (hides && shown && (look || !leaving)) leaveIn(uiOpen() ? 2500 : 1500);        // long enough to see what a setting did. Other changes leave a dock that is on its way out alone
 }
-bool displayMoved() { Screen s = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(s.h, &mi); RECT k = mi.rcWork; int own = 0, top = skinBarTop(s.h, own); if (s.h == monWas && top == skinWas && EqualRect(&k, &workWas)) return false; monWas = s.h; skinWas = top; workWas = k; return true; }
+bool displayMoved() { Screen s = pickScreen(); MONITORINFO mi{ sizeof mi }; GetMonitorInfo(s.h, &mi); RECT k = mi.rcWork; int own = 0, top = skinBarTop(s.h, own); float sc = scaleOf(s.h); if (s.h == monWas && top == skinWas && sc == scaleWas && EqualRect(&k, &workWas) && (reserves() || EqualRect(&k, &placedIn)) && EqualRect(&mi.rcMonitor, &screenRect)) return false; monWas = s.h; skinWas = top; scaleWas = sc; workWas = k; screenRect = mi.rcMonitor; return true; }        // placedIn: the skinned taskbar can change the room while a dock is being placed, and that dock then isn't where it should be though nothing is new
 
 bool cursorIn() {
     POINT p; GetCursorPos(&p); RECT r; GetWindowRect(wnd, &r); p.x -= r.left; p.y -= r.top; float a, d; toAD(p, a, d);
@@ -479,7 +517,7 @@ bool frame() {
     bool busy = false; if ((int)gaps.size() > (int)my().items.size() + 1) gaps.resize(my().items.size() + 1); for (int i = 0; i < (int)gaps.size(); i++) { float to = i == gapAt && (dragging >= 0 || dropOver || visiting) ? 1.f : 0.f; go(gaps[i], to, 55); busy |= gaps[i] != to; } go(landK, 1, 45); busy |= landK < 1;
     busy |= dragStep(dt); busy |= puffStep();
     if (slideTo == 1 && slideK > .985f) slideK = 1;
-    if (slideTo == 1 && slideK == 1 && !busy) { shown = false; moving = false; zoomK = 0; showWindows(false); runTimer(false); freeSurface(); snap = {}; showStrip(my().mode == MODE_AUTOHIDE && !(full && my().hideFull)); return false; }
+    if (slideTo == 1 && slideK == 1 && !busy) { shown = false; moving = false; zoomK = 0; showWindows(false); runTimer(false); freeSurface(); snap = {}; showStrip(my().mode == MODE_AUTOHIDE && !away()); return false; }
     if (zoomK == zt && slideK == slideTo && GetTickCount64() - lastMouse > 120 && !hopping() && !busy) moving = false;
     if (inside && dragging < 0 && !dropOver) { layout(hover, zoomK); hot = hitItem(atA, atD); if (hot >= 0 && my().items[hot].type == IT_SEPARATOR) hot = -1; }      // icons move under a still pointer too
     redraw(); return moving;
@@ -603,7 +641,7 @@ LRESULT edgeMsg(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE; if (m == WM_MOUSEMOVE && !shown && !waiting) { waiting = true; TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, h, 0 }; TrackMouseEvent(&t); SetTimer(strip, T_SHOW, std::max(10, my().showDelay), 0); } if (m == WM_MOUSELEAVE && !covered) { waiting = false; KillTimer(strip, T_SHOW); } if (m == WM_RBUTTONUP) { POINT p; GetCursorPos(&p); dockMenu(p, id); return 0; }
     if (m == WM_APP_BAR) {
         if (w == ABN_POSCHANGED && my().mode != MODE_DESKTOP) dockDisplayChanged();
-        if (w == ABN_FULLSCREENAPP) { HWND f = GetForegroundWindow(); if (l && f && MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) != scr.h) return 0; full = l != 0; if (!my().hideFull) return 0; if (full) { shown = false; moving = false; showWindows(false); showStrip(false); runTimer(false); } else if (my().mode == MODE_AUTOHIDE) showStrip(true); else showDock(false); }
+        if (w == ABN_FULLSCREENAPP) fullSoon();        // only a hint: it doesn't say which screen, and isn't always right
         return 0;
     }
     if (m == WM_TIMER) {
@@ -651,6 +689,16 @@ struct DropIn : IDropTarget {           // knows its dock by number, as somethin
 };
 static IDropTarget* dropTarget(int id, bool strip) { return new DropIn(id, strip); }
 
+// Full-screen programs are looked for when another window comes to the front and when Windows says one came or went: at once, and twice more as it may still be
+// changing size. After that only while one keeps a dock away, once a second, so that the dock is always back when it has gone, however it went.
+static int fullLooks = 0;
+static void fullLook() {
+    bool any = false; for (size_t i = 0; i < docks.size(); i++) { docks[i]->lookFull(); docks[i]->overAll(); any |= docks[i]->away(); } if (fullLooks > 0) fullLooks--; if (fullLooks) SetTimer(hMain, T_FULL, 300, 0); else if (any) SetTimer(hMain, T_FULL, 1000, 0); else KillTimer(hMain, T_FULL);
+}
+static void fullSoon() { fullLooks = 3; SetTimer(hMain, T_FULL, 10, 0); }
+static HWINEVENTHOOK frontHook = 0;
+static void CALLBACK frontChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { if (ready) fullSoon(); }
+
 // The check for running programs goes on while any dock that shows them is out. now: one has just come out
 static void runTimer(bool now) {
     static bool on = false; bool want = false; for (auto& k : docks) want |= k->shown && k->my().indicators; if (now) checkRunning(); if (want == on) return; on = want; if (on) SetTimer(hMain, T_RUN, 3000, 0); else KillTimer(hMain, T_RUN);
@@ -658,15 +706,18 @@ static void runTimer(bool now) {
 
 void dockLayout() {
     if (!ready) return;
-    for (size_t i = 0; i < docks.size();) { auto* d = dockBy(docks[i]->id); if (d && !d->hidden) { i++; continue; } docks[i]->close(); gone.push_back(std::move(docks[i])); docks.erase(docks.begin() + i); }
+    for (size_t i = 0; i < docks.size();) { auto* d = dockBy(docks[i]->id); if (d && !d->hidden && !inBack) { i++; continue; } docks[i]->close(); gone.push_back(std::move(docks[i])); docks.erase(docks.begin() + i); }
     if (docks.empty()) Dock::freeGpu(); if (cfg.gpu != gpuAsked) { Dock::freeGpu(); gpuAsked = gpu = cfg.gpu; for (auto& k : docks) { k->makeWindows(); if (k->shown) k->moving = true; } }
-    for (auto& d : cfg.docks) if (!d.hidden && !dockFind(d.id)) { auto k = std::make_unique<Dock>(); k->id = d.id; k->open(); docks.push_back(std::move(k)); }
+    for (auto& d : cfg.docks) if (!d.hidden && !inBack && !dockFind(d.id)) { auto k = std::make_unique<Dock>(); k->id = d.id; k->open(); docks.push_back(std::move(k)); }
     auto at = [](const std::unique_ptr<Dock>& k) { return dockBy(k->id) - cfg.docks.data(); }; std::stable_sort(docks.begin(), docks.end(), [&](const std::unique_ptr<Dock>& a, const std::unique_ptr<Dock>& b) { return at(a) < at(b); });
     std::vector<Dock*> rows; for (auto& k : docks) { k->measure(); rows.push_back(k.get()); } std::stable_sort(rows.begin(), rows.end(), [](Dock* a, Dock* b) { return a->rank() < b->rank(); });
     // Windows stacks bars on one edge by when they asked. With two or more they all ask again, in order, whenever one of them changes
+    for (int n = 0; n < 3; n++) {        // more than once only when a dock at the side has to be another size after all
     static Str was; Str now; bool crowded = false; for (auto* k : rows) if (k->reserves()) { for (auto* o : rows) crowded |= o->reserves() && k->beside(*o); now += std::to_wstring(k->id) + L"," + k->scr.id + L"," + std::to_wstring(k->my().edge) + L"," + std::to_wstring(k->thick()) + L"|"; }
     bool again = !crowded || now != was || layoutAfresh; layoutAfresh = false; if (crowded && again) for (auto* k : rows) if (k->reserves()) k->letGo(); was = now;
-    for (auto* k : rows) k->place(rows, again); for (auto* k : rows) k->settle(); runTimer(false);
+    for (auto* k : rows) k->place(rows, again); bool other = false; for (auto* k : rows) other |= k->refit(); if (!other) break;
+    }
+    for (auto* k : rows) k->settle(); runTimer(false);
 }
 // What decides where docks go, other than the docks themselves: the screens and Windows' taskbars. Room asked for by our own docks changes the
 // work area too, and asking all over again because of that would never end.
@@ -674,6 +725,7 @@ static Str surroundings() {
     Str s; auto r = [&](const RECT& q) { for (LONG v : { q.left, q.top, q.right, q.bottom }) s += std::to_wstring(v) + L","; s += L"|"; }; for (auto& k : screens()) { MONITORINFO m{ sizeof m }; GetMonitorInfo(k.h, &m); s += k.id; r(m.rcMonitor); int own = 0; s += std::to_wstring(skinBarTop(k.h, own)); }
     APPBARDATA a{ sizeof a }; if (SHAppBarMessage(ABM_GETSTATE, &a) & ABS_AUTOHIDE) return s + L"hides"; RECT q; for (auto c : { L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd" }) for (HWND h = 0; (h = FindWindowEx(0, h, c, 0)) != 0; ) if (GetWindowRect(h, &q)) r(q); return s;
 }
+void dockWallpaper() { if (brightAsked) SetTimer(hMain, T_LIGHT, 1500, 0); }        // Explorer fades the new one in
 void dockDisplayChanged() { bool ch = false; for (auto& k : docks) ch |= k->displayMoved(); if (!ch) return; static Str was; for (int n = 0; n < 4; n++) { Str now = surroundings(); if (now != was) { was = now; layoutAfresh = true; } else if (n) break; dockLayout(); for (auto& k : docks) k->displayMoved(); } }        // once more if the skinned taskbar came or went during the layout: its message then finds nothing new
 void dockRedraw() { for (auto& k : docks) k->redraw(); }
 void dockReloadIcons() { for (auto& k : docks) k->reload(); }
@@ -684,7 +736,14 @@ void dockHoldOpen(bool on, int id) {
     for (auto& k : docks) if (!id || k->id == id) { if (on) k->showDock(false); else if (!k->held_() && k->my().mode == MODE_AUTOHIDE) k->leaveIn(k->my().hideDelay + 300); }
 }
 void dockClosing(int id, int at, bool separator) { if (Dock* k = dockFind(id)) k->closing(at, separator); }
-void changed() { iconsFollow(cfg); Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); skinsApply(); startApply(); uiRefresh(); }
+int dockZoom(const DockCfg& d) { if (d.zoom) return d.zoom; if (Dock* k = dockFind(d.id)) return k->pct; return std::min<int>(ZOOM_MOST, (std::max(d.zoomPx, d.size) * 100 + d.size / 2) / d.size); }
+// Older versions read the zoom in pixels, so those are kept in step with the percentage.
+static void zoomPixels() { for (auto& d : cfg.docks) if (d.zoom) { Dock* k = dockFind(d.id); d.zoomPx = Dock::grown(k && k->len ? k->fitZoomed(d.zoom) : d.size, d.zoom); } }
+static void zoomNote() {         // pixels from an older version become the percentage they came to, once things have settled. A dock whose own screen isn't there waits for it
+    KillTimer(hMain, T_ZOOM); if (GetKeyState(VK_LBUTTON) < 0) { SetTimer(hMain, T_ZOOM, 1000, 0); return; } bool any = false; for (auto& k : docks) { auto* d = dockBy(k->id); if (d && !d->zoom && k->roomy && (d->primary || d->monitor == k->scr.id)) { d->zoom = k->pct; any = true; } }
+    if (any) { zoomPixels(); Str e; saveConfig(e); uiRefresh(); }
+}
+void changed() { looksMatch(); iconsFollow(cfg); zoomPixels(); Str e; static bool told = false; if (!saveConfig(e)) { if (!told) trayNote(L"StormDock Couldn't Save Everything", e); told = true; } else told = false; dockLayout(); fencesApply(); skinsApply(); startApply(); uiRefresh(); }
 
 // Messages the main window passes on. True when it was for the docks.
 bool dockMessage(UINT m, WPARAM w, LPARAM l) {
@@ -693,20 +752,22 @@ bool dockMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_APP_ICON: { std::unique_ptr<Dock::IconDone> r((Dock::IconDone*)l); auto* d = dockOf(r->id); if (Dock* k = d ? dockFind(d->id) : 0) k->iconDone(r.get()); return true; }
     case WM_APP_BINSTATE: { bool f = l > 0, ch = f != binFull; binCount = l; binFull = f; for (auto& k : docks) { if (ch) for (auto& i : k->my().items) if (i.type == IT_BIN) k->loadOne(i); k->redraw(); } return true; }
     case WM_APP_RUNNING: { std::unique_ptr<std::set<Str>> s((std::set<Str>*)l); for (auto& k : docks) if (k->my().indicators) { bool ch = false; for (auto& i : k->my().items) { Str t = expand(i.target); CharLowerBuff(&t[0], (DWORD)t.size()); bool r = s->count(t) > 0; if (r != i.running) { i.running = r; ch = true; } } if (ch) k->redraw(); } return true; }
-    case WM_TIMER: if (w == T_BIN) { KillTimer(hMain, T_BIN); checkBin(); return true; } if (w == T_RUN) { checkRunning(); return true; }
+    case WM_APP_LIGHT: { std::unique_ptr<Bright> b((Bright*)l); if (b->p.w) { bright = std::move(*b); for (auto& k : docks) k->face.Reset(); dockRedraw(); } return true; }
+    case WM_TIMER: if (w == T_LIGHT) { KillTimer(hMain, T_LIGHT); brightAsk(); return true; } if (w == T_BIN) { KillTimer(hMain, T_BIN); checkBin(); return true; } if (w == T_RUN) { checkRunning(); return true; } if (w == T_ZOOM) { zoomNote(); return true; } if (w == T_FULL) { fullLook(); return true; } if (w == T_SCALE) { KillTimer(hMain, T_SCALE); dockDisplayChanged(); return true; }
     }
     return false;
 }
 
 void dockTaskbarBack() { for (auto& k : docks) k->barReg = k->reserved = false; layoutAfresh = true; dockLayout(); fencesDisplay(); }     // Explorer restarted
 
-static LRESULT CALLBACK dockProc(HWND h, UINT m, WPARAM w, LPARAM l) { Dock* k = (Dock*)GetWindowLongPtr(h, GWLP_USERDATA); return k ? k->mouse(h, m, w, l) : DefWindowProc(h, m, w, l); }
-static LRESULT CALLBACK stripProc(HWND h, UINT m, WPARAM w, LPARAM l) { Dock* k = (Dock*)GetWindowLongPtr(h, GWLP_USERDATA); return k ? k->edgeMsg(h, m, w, l) : DefWindowProc(h, m, w, l); }
+static LRESULT CALLBACK dockProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_DPICHANGED) { SetTimer(hMain, T_SCALE, 50, 0); return 0; } Dock* k = (Dock*)GetWindowLongPtr(h, GWLP_USERDATA); return k ? k->mouse(h, m, w, l) : DefWindowProc(h, m, w, l); }
+static LRESULT CALLBACK stripProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_DPICHANGED) { SetTimer(hMain, T_SCALE, 50, 0); return 0; } Dock* k = (Dock*)GetWindowLongPtr(h, GWLP_USERDATA); return k ? k->edgeMsg(h, m, w, l) : DefWindowProc(h, m, w, l); }
 static LRESULT CALLBACK backProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_PAINT) { PAINTSTRUCT p; HDC d = BeginPaint(h, &p); FillRect(d, &p.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH)); EndPaint(h, &p); return 0; } if (m == WM_ERASEBKGND) return 1; return DefWindowProc(h, m, w, l); }
 
 void dockCreate() {
     WNDCLASSEX c{ sizeof c }; c.hInstance = hInst; c.hCursor = LoadCursor(0, IDC_ARROW); c.lpfnWndProc = dockProc; c.lpszClassName = L"StormDockWindow"; RegisterClassEx(&c); c.lpfnWndProc = stripProc; c.lpszClassName = L"StormDockEdge"; RegisterClassEx(&c); c.lpfnWndProc = DefWindowProc; c.lpszClassName = L"StormDockGhost"; RegisterClassEx(&c); c.lpfnWndProc = backProc; c.lpszClassName = L"StormDockBack"; RegisterClassEx(&c);
     DWORD x = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE; smoke = CreateWindowEx(x | WS_EX_TRANSPARENT, L"StormDockGhost", L"", WS_POPUP, 0, 0, 1, 1, 0, 0, hInst, 0); ghost = CreateWindowEx(x | WS_EX_TRANSPARENT, L"StormDockGhost", L"", WS_POPUP, 0, 0, 1, 1, 0, 0, hInst, 0);
     gpuAsked = gpu = cfg.gpu; ready = true; dockLayout(); checkBin();
+    frontHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, 0, frontChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
 }
-void dockDestroy() { ready = false; for (auto& k : docks) k->close(); Dock::freeGpu(); docks.clear(); gone.clear(); for (HWND h : { ghost, smoke }) if (h) DestroyWindow(h); ghost = smoke = 0; }
+void dockDestroy() { ready = false; if (frontHook) UnhookWinEvent(frontHook); frontHook = 0; for (auto& k : docks) k->close(); Dock::freeGpu(); docks.clear(); gone.clear(); for (HWND h : { ghost, smoke }) if (h) DestroyWindow(h); ghost = smoke = 0; }

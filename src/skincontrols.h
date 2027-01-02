@@ -120,6 +120,6 @@ static const std::vector<SkinControls>& controlsMeasured() { static const std::v
 }; return v; }
 static const std::vector<SkinControls>& skinControls() {
     static const std::vector<SkinControls> v = withOurs(controlsMeasured(), [](SkinControls& l, const OurSkin& o) {
-        for (SkinBlock* b = l.btn; b <= &l.bar; b++) ourBlock(*b, o); for (int i = 0; i < 4; i++) { for (auto& c : l.box[i]) c = ourColour(o, c); if (o.purple && i < 3) l.box[i][5] = i == 2 ? 0x451C80 : 0x5E2BA6, l.box[i][7] = 0x7A3FC4; }
-        for (UINT32* c = &l.face; c <= &l.signOff; c++) *c = ourColour(o, *c); }); return v;
+        for (SkinBlock* b = l.btn; b <= &l.bar; b++) eachColour(*b, [&](UINT32 c) { return ourInner(o, c); }); for (int i = 0; i < 4; i++) { for (auto& c : l.box[i]) c = ourInner(o, c); if (o.purple && !o.day && i < 3) l.box[i][5] = i == 2 ? 0x451C80 : 0x5E2BA6, l.box[i][7] = 0x7A3FC4; }
+        for (UINT32* c = &l.face; c <= &l.signOff; c++) *c = c == &l.chosen ? ourTint(o, *c) : ourInner(o, *c); if (!o.day) return; for (auto& b : l.box) if (o.purple) b[5] = b[7] = OUR_YELLOW; if (ourLight(l.chosen) < .22) l.chosen = ourTone(0, 0, .42); l.face = ourGround(o, OUR_STRIP); l.page = ourGround(o, .3); l.pageTop = ourGround(o, .125); l.pageLow = ourGround(o, .11); l.grey = ourGround(o, .5); l.sign = ourGround(o, .8); l.signOff = ourGround(o, .38); }); return v;
 }

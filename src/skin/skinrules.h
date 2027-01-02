@@ -38,11 +38,11 @@ inline int skinKind(HWND h, const SkinProc& p) {
 }
 
 // Windows' own taskbar is hidden while the skinned one shows, and marked first, so that whichever part of StormDock is left can put it back
-#define WRAP_PROP L"StormDockWrap"                                               // on a window with a frame round it: 1, 2 = made room at the top by getting shorter, 4 = by moving down, and from bit 8 how much
+#define WRAP_PROP L"StormDockWrap"                                               // on a window with a frame round it: 1, 2 = made room at the top by getting shorter, 4 = by moving down, 8 = Windows remembers a place for it that has to be forgotten, and from bit 8 how much
 #define TRAY_PROP L"StormDockHid"
 #define SKIN_TRAY L"StormDockTray"                                               // the name of our own window of that class (tray.h), which is never one of them
 template<class F> inline void skinTrays(F f) { for (HWND t = 0; (t = FindWindowEx(0, t, L"Shell_TrayWnd", 0)) != 0;) { WCHAR n[20]; if (!InternalGetWindowText(t, n, 20) || wcscmp(n, SKIN_TRAY)) { f(t); break; } } for (HWND t = 0; (t = FindWindowEx(0, t, L"Shell_SecondaryTrayWnd", 0)) != 0;) f(t); }
-#define TRAY_ROOM L"StormDockRoom"                                               // on Windows' taskbar while a shorter one stands in for it: how far down windows may reach on its screen, plus 2^24 so it is never 0
+#define TRAY_ROOM L"StormDockRoom"                                               // on Windows' taskbar while a shorter or taller one stands in for it: how far down windows may reach on its screen, plus 2^24 so it is never 0
 inline void skinRoomSaid(HMONITOR on, int was, int now) {        // Windows won't pass on WM_SETTINGCHANGE unless it is waited for, so StormDock has a message of its own. Full-size windows are moved, as Explorer would have
     struct Q { HMONITOR on; int was, now; } q{ on, was, now }; EnumWindows([](HWND h, LPARAM l) -> BOOL { auto& q = *(Q*)l; WCHAR c[64] = L""; GetClassName(h, c, 64); if (!wcsncmp(c, L"Shell_", 6) || !wcscmp(c, L"Progman") || !wcscmp(c, L"WorkerW")) return TRUE; if (!wcscmp(c, L"StormDockMain")) PostMessage(h, WM_SKIN_ROOM, 0, 0);
         RECT r; if (IsWindowVisible(h) && IsZoomed(h) && MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == q.on && GetWindowRect(h, &r) && r.bottom >= q.was && r.bottom <= q.was + 24) SetWindowPos(h, 0, 0, 0, r.right - r.left, r.bottom - r.top + q.now - q.was, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); return TRUE; }, (LPARAM)&q);

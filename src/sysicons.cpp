@@ -106,9 +106,14 @@ static bool cutBattery(const Str& dll, const Str& dir) {
         wchar_t name[60]; swprintf_s(name, L"\\batmeter tray %02d (row %d).ico", k, row); Str to = dir + name; if (PathFileExists(to.c_str()) || putFile(to, head + body)) made = true; }
     return made;
 }
+static std::set<Str> listPack(const Str& pack) { std::set<Str> v; WIN32_FIND_DATA f; HANDLE h = FindFirstFile((sysPackDir(pack) + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return v; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) v.insert(lower(f.cFileName)); while (FindNextFile(h, &f)); FindClose(h); return v; }
+static std::vector<Str> ownOnes(const Str& pack); static void settleAdded(const Str& pack, const std::vector<Str>& was, SysImported&, IconWork&);
 SysImported sysImport(const SysImport& in, IconWork& w) {
     SysImported r; w.done = 0; w.total = in.found.files; std::map<Str, Str> packs; std::map<Str, std::set<Str>> names, real; std::map<Str, std::set<Str>> bases;
     auto plain = [](const Str& f) { Str n = lower(leaf(f)); if (n.size() > 4 && !n.compare(n.size() - 4, 4, L".mun")) n.resize(n.size() - 4); return n; }; for (auto& d : in.found.dirs) for (auto& f : d.files) if (isIconLibrary(f)) { Str n = plain(f); if ((n == L"imageres.dll" || n == L"shell32.dll") && iconCount(f) > 0) real[in.each ? lower(topOf(d.rel)) : Str()].insert(n); }
+    std::vector<Str> was; if (!in.into.empty()) {        // everything that's there keeps its name, and what comes in goes beside it
+        r.into = true; packs[L""] = in.into; r.packs.push_back(in.into); r.before = listPack(in.into); names[in.into] = r.before; for (auto& n : r.before) { size_t q = n.find(L" (id "); if (isIconLibrary(n)) bases[in.into].insert(n); if (q == Str::npos) continue; Str b = n.substr(0, q); while (!b.empty() && iswdigit(b.back())) b.pop_back(); while (!b.empty() && b.back() == L' ') b.pop_back(); bases[in.into].insert(b); } was = ownOnes(in.into);
+    }
     for (auto& d : in.found.dirs) for (auto& f : d.files) {
         if (w.stop || r.full) { r.stopped = true; return r; } w.at((d.rel.empty() ? Str() : d.rel + L"\\") + leaf(f)); Str top = in.each ? topOf(d.rel) : Str(), rest = !in.each ? d.rel : d.rel.size() > top.size() ? d.rel.substr(top.size() + 1) : Str(); Pix p; bool cells = isIconLibrary(f) && !_wcsnicmp(leaf(f).c_str(), L"batmeter.dll", 12);
         if (isIconLibrary(f) && !cells ? iconCount(f) == 0 : false) { r.empty++; w.done++; continue; } if (!in.own && isPicture(f) && !loadIconFile(f, 32, p)) { r.bad.push_back(f); w.done++; continue; }
@@ -120,6 +125,7 @@ SysImported sysImport(const SysImport& in, IconWork& w) {
         } Str n = leaf(f); if (have.count(lower(n)) && !rest.empty()) { n = rest + L" - " + n; for (auto& c : n) if (c == L'\\') c = L'-'; } Str e = PathFindExtension(n.c_str()), b = n.substr(0, n.size() - e.size()); if (b.size() > 120) b.resize(120); n = b + e; for (int k = 2; have.count(lower(n)); k++) n = b + L" (" + num(k) + L")" + e; have.insert(lower(n));
         Str to = sysPackDir(pack) + L"\\" + n; if (in.own && CreateHardLink(to.c_str(), f.c_str(), 0)) r.added++; else if (!CopyFileEx(f.c_str(), to.c_str(), 0, 0, &w.halt, COPY_FILE_FAIL_IF_EXISTS)) { DWORD x = GetLastError(); if (w.stop) { r.stopped = true; return r; } if (x == ERROR_DISK_FULL || x == ERROR_HANDLE_DISK_FULL) r.full = true; else r.bad.push_back(f); } else { SetFileAttributes(to.c_str(), FILE_ATTRIBUTE_NORMAL); r.added++; } w.done++;
     }
+    if (r.into) { if (!r.full) settleAdded(in.into, was, r, w); r.stopped = r.full || w.stop; return r; }
     if (r.packs.size() == 1 && r.added) { SysAbout a = sysPackAbout(in.about); if (!a.name.empty()) writeSafe(sysPackDir(r.packs[0]) + L"\\Icon Pack.txt", L"[Icon Pack]\r\nName=" + a.name + L"\r\nMade By=" + a.by + L"\r\nAbout=" + a.about + L"\r\n"); }
     r.stopped = r.full; for (auto& p : r.packs) RemoveDirectory(sysPackDir(p).c_str()); r.packs.erase(std::remove_if(r.packs.begin(), r.packs.end(), [](const Str& p) { return !PathIsDirectory(sysPackDir(p).c_str()); }), r.packs.end()); return r;       // (only empty ones go)
 }
@@ -132,10 +138,10 @@ std::vector<SysSetChoice> sysSetChoices() {
         bool together = !r.group.empty() && styles[lower(r.group)] <= 1; Str name = together ? r.group : r.name; auto i = at.find(lower(name)); if (!together || i == at.end()) { at[lower(name)] = v.size(); v.push_back({ name }); i = at.find(lower(name)); }
         SysSetChoice& c = v[i->second]; if (r.style) c.sets.insert(c.sets.begin(), r.name), c.windows = true; else c.sets.push_back(r.name);       // the one with Windows' icons goes first, so its files keep their names
     }
-    v.erase(std::remove_if(v.begin(), v.end(), [](const SysSetChoice& c) { return PathFileExists(sysPackDir(tidy(c.name)).c_str()) != 0; }), v.end()); return v;
+    for (auto& c : v) c.had = PathFileExists(sysPackDir(tidy(c.name)).c_str()) != 0; return v;
 }
-SysImported sysImportSet(const SysSetChoice& c, IconWork& w) {
-    SysImport in; in.name = c.name; in.own = true;         // not through iconScan, which leaves StormDock's own copies alone. Its files get a second name rather than a copy:
+SysImported sysImportSet(const SysSetChoice& c, IconWork& w, const Str& into) {
+    SysImport in; in.into = into; in.name = c.name; in.own = true;         // not through iconScan, which leaves StormDock's own copies alone. Its files get a second name rather than a copy:
     // at once, and no room taken. No picture is ever changed where it lies
     for (auto& s : c.sets) {
         FoundFolder d; d.path = iconSetDir(s); WIN32_FIND_DATA f; HANDLE h = FindFirstFile((d.path + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (isPicture(f.cFileName) || isIconLibrary(f.cFileName))) d.files.push_back(d.path + L"\\" + f.cFileName); while (FindNextFile(h, &f)); FindClose(h);
@@ -143,7 +149,7 @@ SysImported sysImportSet(const SysSetChoice& c, IconWork& w) {
     }
     SysImported r = sysImport(in, w); if (r.stopped) sysImportUndo(r); return r;
 }
-void sysImportUndo(const SysImported& r) { for (auto& p : r.packs) if (!p.empty()) clearFolder(sysPackDir(p)); }       // it made these folders itself, so all that's in them is its own copies
+void sysImportUndo(const SysImported& r) { if (r.into) { for (auto& n : listPack(r.packs[0])) if (!r.before.count(n)) DeleteFile((sysPackDir(r.packs[0]) + L"\\" + n).c_str()); return; } for (auto& p : r.packs) if (!p.empty()) clearFolder(sysPackDir(p)); }       // it made these folders itself, so all that's in them is its own copies
 std::vector<Str> sysPacksRemove(const std::vector<Str>& v) {
     std::vector<Str> left; ComPtr<IFileOperation> o; if (FAILED(CoCreateInstance(CLSID_FileOperation, 0, CLSCTX_ALL, IID_PPV_ARGS(&o))) || FAILED(o->SetOperationFlags(FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT))) return v; int n = 0;
     for (auto& p : v) { ComPtr<IShellItem> i; if (!p.empty() && SUCCEEDED(SHCreateItemFromParsingName(sysPackDir(p).c_str(), 0, IID_PPV_ARGS(&i))) && SUCCEEDED(o->DeleteItem(i.Get(), 0))) n++; } if (n) o->PerformOperations(); for (auto& p : v) if (PathIsDirectory(sysPackDir(p).c_str())) left.push_back(p); return left;
@@ -159,12 +165,13 @@ bool sysPlanSave(const SysPlan& p) { SHCreateDirectoryEx(0, sysPackDir(L"").c_st
 
 // ---- which picture in a pack goes to which icon ----
 struct Lib { Str file; std::vector<int> ids; int count = 0; };        // the icons' numbers, in order (0 for one with a name instead)
-struct Pack { Str dir; std::vector<Str> files; std::map<Str, Lib> libs; };
+struct Pack { Str dir; std::vector<Str> files; std::map<Str, Lib> libs; std::map<Str, Str> picks; };     // picks: by slot, a file in it, or "-" for none
+static const wchar_t* const PICKS = L"\\Icon Choices.txt";
 static Lib openLib(const Str& f) {      // read as data: nothing in it is run
     Lib l; l.file = f; HMODULE m = LoadLibraryEx(f.c_str(), 0, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE); if (m) { EnumResourceNames(m, RT_GROUP_ICON, [](HMODULE, LPCWSTR, LPWSTR n, LONG_PTR p) -> BOOL { ((Lib*)p)->ids.push_back(IS_INTRESOURCE(n) ? (int)(INT_PTR)n : 0); return TRUE; }, (LONG_PTR)&l); FreeLibrary(m); } l.count = l.ids.empty() ? iconCount(f) : (int)l.ids.size(); return l;
 }
 static Pack openPack(const Str& name) {
-    Pack p; if (name.empty()) return p; p.dir = sysPackDir(name); WIN32_FIND_DATA f; HANDLE h = FindFirstFile((p.dir + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return p; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) p.files.push_back(f.cFileName); while (FindNextFile(h, &f)); FindClose(h); std::sort(p.files.begin(), p.files.end(), byName);
+    Pack p; if (name.empty()) return p; p.dir = sysPackDir(name); Str pt; if (readTextFile(p.dir + PICKS, pt, 1 << 20)) for (auto& l0 : split(pt, L'\n')) { Str l = l0; while (!l.empty() && l.back() == L'\r') l.pop_back(); size_t q = l.find(L'='); if (q != Str::npos && q + 1 < l.size() && l.find_first_of(L"\\/:", q) == Str::npos) p.picks[l.substr(0, q)] = l.substr(q + 1); } WIN32_FIND_DATA f; HANDLE h = FindFirstFile((p.dir + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return p; do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) p.files.push_back(f.cFileName); while (FindNextFile(h, &f)); FindClose(h); std::sort(p.files.begin(), p.files.end(), byName);
     for (auto& n : p.files) if (isIconLibrary(n)) { Str k = lower(n); if (k.size() > 4 && !k.compare(k.size() - 4, 4, L".mun")) k.resize(k.size() - 4); Lib l = openLib(p.dir + L"\\" + n); if (l.count) p.libs[k] = l; }
     for (int im = 1; im >= 0; im--) { Str k = im ? L"imageres.dll" : L"shell32.dll"; if (p.libs.count(k)) continue; Str f2 = iconLibOf(p.dir, im != 0); if (!f2.empty()) p.libs[k] = openLib(f2); } return p;
 }
@@ -200,18 +207,60 @@ static Str battery(const Pack& p, const SysSlot& s) {       // cut out by cutBat
     int k = s.id[8] >= L'1' && s.id[8] <= L'5' ? s.id[8] - L'0' : 0; static const int NEW[] = { 38, 1, 3, 5, 7, 9 }, XP[] = { 9, 3, 3, 2, 1, 1 }; Str r = cell(false, NEW[k]); if (k == 5 && !r.empty()) { auto light = [](const Str& f) { Pix q; ULONGLONG t = 0; if (loadIconFile(f, 32, q)) for (auto c : q.px) t += (c >> 8) & 255; return t; }; Str more = cell(false, 10); if (!more.empty() && light(more) > light(r)) r = more; }        // Vista has ten steps, the rest nine
     return r.empty() ? cell(true, XP[k]) : r;
 }
-static Str usualOf(const SysSlot&);
+static Str usualOf(const SysSlot&); static bool makeIco(const Str& spec, const Str& to);
 static Str matchOne(const Pack& p, const SysSlot& s) {
     Str r = byExact(p, s); if (!r.empty()) return r; if (s.kind == SK_TRAY) { bool font = numbered(p, L"pnidui", 3020).empty(); if (font && !(r = glyph(p, s)).empty() || !(r = battery(p, s)).empty() || !(r = forTray(p, s)).empty() || !(r = glyph(p, s)).empty()) return r; return byWords(p, s.words); } if (s.im && !(r = numbered(p, L"imageres", s.im)).empty()) return r; for (auto& n : split(s.sh, L';')) if (!(r = numbered(p, L"shell32", _wtoi(n.c_str()))).empty()) return r;
     if (s.kind == SK_TYPE) { Str u = usualOf(s); size_t c = u.rfind(L','); if (!u.empty() && !(r = fromLib(p, leaf(u.substr(0, c)), c == Str::npos ? 0 : _wtoi(u.c_str() + c + 1))).empty()) return r; }         // the file this Windows takes it from, if the pack has one of the same name
     return byWords(p, s.words);
 }
 static const SysSlot* slotOf(const wchar_t* id) { for (auto& s : sysSlots) if (!wcscmp(s.id, id)) return &s; return 0; }
-static Str match(const Pack& p, const SysSlot& s) {
-    if (p.files.empty()) return L""; Str r = matchOne(p, s); if (!r.empty()) return r; if (!wcscmp(s.id, L"drive-windows")) return matchOne(p, *slotOf(L"drive-other"));
-    if (s.kind == SK_CLASS && s.group == SG_PLACES && s.im && s.im < 1000 && s.sh[0] | (s.im == 184)) return matchOne(p, *slotOf(L"folder")); return r;         // before XP, folders such as Documents looked like any other
+static bool leftOut(const Pack& p, const SysSlot& s) { auto i = p.picks.find(s.id); return i != p.picks.end() && i->second == L"-"; }
+static Str own(const Pack& p, const SysSlot& s) { auto i = p.picks.find(s.id); if (i != p.picks.end()) { if (i->second == L"-") return L""; Str f = p.dir + L"\\" + i->second; if (shows(f)) return f; } return matchOne(p, s); }        // a picture that's gone: back to what's found
+static const SysSlot* stands(const SysSlot& s) {          // whose picture it gets when a pack has none for it
+    if (!wcscmp(s.id, L"drive-windows")) return slotOf(L"drive-other"); if (s.kind == SK_CLASS && s.group == SG_PLACES && s.im && s.im < 1000 && s.sh[0] | (s.im == 184)) return slotOf(L"folder"); return 0;         // before XP, folders such as Documents looked like any other
 }
-
+static Str match(const Pack& p, const SysSlot& s) {
+    if (p.files.empty() || leftOut(p, s)) return L""; Str r = own(p, s); const SysSlot* o = r.empty() ? stands(s) : 0; return o ? own(p, *o) : r;
+}
+// Every picture in a pack that could be for one icon. "Recycle Bin (Full) (2)", "Blue - Recycle Bin Full" and "(2) shell32.dll 033 (ID 33)" are all for the full bin
+static std::vector<Str> allFor(const Pack& p, const SysSlot& s) {
+    std::vector<Str> o; auto add = [&](const Str& f) { if (!f.empty() && std::find(o.begin(), o.end(), f) == o.end() && shows(f)) o.push_back(f); }; auto i = p.picks.find(s.id); add(matchOne(p, s)); if (i != p.picks.end() && i->second != L"-") add(p.dir + L"\\" + i->second);
+    struct Num { Str lib; int id; }; std::vector<Num> nums; Str z; if (s.im) nums.push_back({ L"imageres", s.im }); for (auto& n : split(s.sh, L';')) if (!n.empty()) nums.push_back({ L"shell32", _wtoi(n.c_str()) });
+    if (s.kind == SK_TRAY) for (auto& e : split(s.where, L';')) { size_t c = e.find(L':'), q = e.find(L'+'); Str lib = e.substr(0, std::min(c, q)); if (lib == L"glyph") { z = L" (" + lower(e.substr(c + 1)) + L").ico"; continue; } if (q != Str::npos && numbered(p, lib.c_str(), _wtoi(e.c_str() + q + 1)).empty()) continue; for (auto& n : split(e.substr(c + 1), L',')) nums.push_back({ lib, _wtoi(n.c_str()) }); }
+    std::vector<std::set<Str>> words; for (auto& a : split(s.words, L'|')) if (!a.empty()) words.push_back(wordsOf(a, true)); const Str name = lower(slotFile(s)), id = s.id;
+    for (auto& f : p.files) {
+        if (!isPicture(f)) continue; const Str l = lower(f); Str b = l.substr(0, l.rfind(L'.')), c = f.substr(0, f.rfind(L'.')); bool yes = !z.empty() && l.size() > z.size() && !l.compare(l.size() - z.size(), z.size(), z);
+        for (auto& n : nums) { Str t = L" (id " + num(n.id) + L").ico", u = n.lib + L"_" + num(n.id); for (auto x : { L".dll ", L".exe " }) { size_t at = l.find(n.lib + x); yes |= at != Str::npos && (!at || l[at - 1] == L' ') && iswdigit(l[at + n.lib.size() + 5]) && l.size() > t.size() && !l.compare(l.size() - t.size(), t.size(), t); } yes |= b == u || !b.compare(0, u.size() + 2, u + L" ("); }
+        if (!yes) { auto cut = [](Str& q) { if (q.size() > 4 && q.back() == L')') { size_t k = q.size() - 1; while (k && iswdigit(q[k - 1])) k--; if (k > 1 && k < q.size() - 1 && q[k - 1] == L'(' && q[k - 2] == L' ') q.resize(k - 2); } }; cut(b); cut(c); for (int whole = 1; whole >= 0 && !yes; whole--) { Str q = b, d = c; if (!whole) { size_t k = b.rfind(L" - "); if (k == Str::npos) break; q = b.substr(k + 3); d = c.substr(k + 3); } yes = q == name || q == id; if (!yes) { auto w1 = wordsOf(d, true), w2 = wordsOf(d, false); for (auto& w : words) yes |= w == w1 || w == w2; } } }
+        if (yes) add(p.dir + L"\\" + f);
+    }
+    return o;
+}
+static std::vector<Str> ownOnes(const Str& pack) { Pack p = openPack(pack); std::vector<Str> v; for (auto& s : sysSlots) v.push_back(own(p, s)); return v; }
+static bool savePicks(const Pack& p) { if (p.picks.empty()) return DeleteFile((p.dir + PICKS).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND; Str t; for (auto& k : p.picks) t += k.first + L"=" + k.second + L"\r\n"; return writeSafe(p.dir + PICKS, t); }
+SysCheck sysCheck(const Str& pack, const std::set<Str>& fresh) {
+    SysCheck k; Pack p = openPack(pack); for (auto& f : p.files) k.pictures += isPicture(f);
+    for (auto& s : sysSlots) {
+        SysChoice c; c.out = leftOut(p, s); c.hand = !c.out && p.picks.count(s.id); const Str use = c.out ? Str() : own(p, s); std::vector<std::vector<UINT32>> seen;
+        for (auto& f : allFor(p, s)) { Pix x; loadIconFile(f, 48, x); auto at = std::find(seen.begin(), seen.end(), x.px); const bool now = fresh.count(lower(leaf(f))) > 0; if (at != seen.end()) { if (f == use) { size_t i = at - seen.begin(); c.from[i] = f; c.fresh[i] = now; c.use = (int)i; } continue; } seen.push_back(x.px); if (f == use) c.use = (int)c.from.size(); c.from.push_back(f); c.fresh.push_back(now); }
+        if (c.from.empty() && !c.out) if (auto* o = stands(s)) if (!own(p, *o).empty()) c.like = o->name; k.rows.push_back(c);
+    } return k;
+}
+static Str twinIn(const Str& dir, const std::vector<Str>& files, const std::string& b) { for (auto& n : files) { WIN32_FILE_ATTRIBUTE_DATA a; std::string o; if (GetFileAttributesEx((dir + L"\\" + n).c_str(), GetFileExInfoStandard, &a) && !a.nFileSizeHigh && a.nFileSizeLow == b.size() && getFile(dir + L"\\" + n, o, 64 << 20) && o == b) return n; } return L""; }
+// After pictures went into a pack that was there: exact copies go again, and every icon that had a picture keeps it, with the new ones to choose from
+static void settleAdded(const Str& pack, const std::vector<Str>& was, SysImported& r, IconWork& w) {
+    const Str dir = sysPackDir(pack); Pack p = openPack(pack); std::vector<Str> now; for (auto& s : sysSlots) now.push_back(own(p, s)); std::map<DWORD, std::vector<Str>> sizes; std::map<Str, Str> twin; std::vector<Str> come;
+    auto sizeOf = [&](const Str& n) { WIN32_FILE_ATTRIBUTE_DATA a; return GetFileAttributesEx((dir + L"\\" + n).c_str(), GetFileExInfoStandard, &a) && !a.nFileSizeHigh ? a.nFileSizeLow : 0; }; for (auto& n : p.files) if (!r.before.count(lower(n))) come.push_back(n); else if (DWORD z = sizeOf(n)) sizes[z].push_back(n); w.at(L"Looking for ones that are there already\u2026");
+    for (auto& n : come) { if (w.stop) return; DWORD z = sizeOf(n); std::string b; if (z && isPicture(n) && getFile(dir + L"\\" + n, b, 64 << 20)) { Str t = twinIn(dir, sizes[z], b); if (!t.empty()) { twin[lower(n)] = t; continue; } } if (z) sizes[z].push_back(n); r.fresh.insert(lower(n)); }
+    std::map<Str, Str> had = p.picks; for (int i = 0; i < sysSlotCount; i++) { if (now[i].empty() || now[i] == was[i]) continue; auto t = twin.find(lower(leaf(now[i]))); if (!was[i].empty()) p.picks[sysSlots[i].id] = was[i].substr(dir.size() + 1); else if (t != twin.end()) p.picks[sysSlots[i].id] = t->second; }
+    if (p.picks != had && !savePicks(p)) { r.full = true; return; } for (auto& t : twin) if (DeleteFile((dir + L"\\" + t.first).c_str())) r.doubled++; r.added = (int)r.fresh.size();
+}
+bool sysPick(const Str& pack, const Str& id, const Str& what) {
+    Pack p = openPack(pack); const SysSlot* s = slotOf(id.c_str()); if (!s || p.dir.empty()) return false; if (what.empty()) p.picks.erase(id); else if (what == L"-") p.picks[id] = what; else {
+        Str v = expand(what), in = p.dir + L"\\"; if (v.size() > in.size() && !_wcsnicmp(v.c_str(), in.c_str(), in.size()) && v.find(L'\\', in.size()) == Str::npos) p.picks[id] = v.substr(in.size());
+        else { Str n = slotFile(*s), to = n + L".ico"; for (int k = 2; PathFileExists((in + to).c_str()); k++) to = n + L" (" + num(k) + L").ico"; if (!makeIco(v, in + to)) { DeleteFile((in + to).c_str()); return false; } std::string b; Str t = getFile(in + to, b, 64 << 20) ? twinIn(p.dir, p.files, b) : Str(); if (!t.empty()) { DeleteFile((in + to).c_str()); to = t; } p.picks[id] = to; }
+    } return savePicks(p);
+}
 // ---- the values in the registry ----
 static const Str DESK = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\", CLASSES = L"Software\\Classes\\", SHELLICONS = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Icons", BIN = L"{645FF040-5081-101B-9F08-00AA002F954E}";
 // Documents, Downloads and so on have theirs in a desktop.ini inside the folder, as when it's changed in the folder's Properties. Kept by the folder's name, as it can be moved
@@ -241,7 +290,7 @@ static bool binFull() { SHQUERYRBINFO q{ sizeof q }; return SUCCEEDED(SHQueryRec
 static Str classNow(const Str& ext) { wchar_t b[256]; DWORD n = 256; return SUCCEEDED(AssocQueryString(ASSOCF_NONE, ASSOCSTR_PROGID, ext.c_str(), 0, b, &n)) ? Str(b) : Str(); }
 static std::vector<std::pair<Str, Str>> placesOf(const SysSlot& s, Str& why) {        // the ones that would do something here and now
     std::vector<std::pair<Str, Str>> v; if (s.kind == SK_DESKTOP) v.push_back({ DESK + s.where + L"\\DefaultIcon", L"" }); else if (s.kind == SK_BIN) v.push_back({ DESK + BIN + L"\\DefaultIcon", s.where });
-    else if (s.kind == SK_CLASS) { for (auto& g : split(s.where, L';')) if (isFolder(g)) { if (folderIni(g).empty()) { why = L"It isn't on this PC's drives"; return v; } v.push_back({ g, L"IconResource" }); } else if (keyThere(HKEY_LOCAL_MACHINE, CLASSES + L"CLSID\\" + g)) v.push_back({ CLASSES + L"CLSID\\" + g + L"\\DefaultIcon", L"" }); if (v.empty()) why = L"This Windows doesn't have it"; }
+    else if (s.kind == SK_CLASS) { for (auto& g : split(s.where, L';')) if (isFolder(g)) { if (folderIni(g).empty()) { why = L"It isn't on this PC's drives"; return v; } v.push_back({ g, L"IconResource" }); } else if (keyThere(HKEY_LOCAL_MACHINE, CLASSES + L"CLSID\\" + g)) v.push_back({ CLASSES + L"CLSID\\" + g + L"\\DefaultIcon", L"" }); if (v.empty()) why = L"Not in this Windows"; }
     else if (s.kind == SK_DRIVE) {
         wchar_t w[MAX_PATH]; GetWindowsDirectory(w, MAX_PATH); DWORD m = GetLogicalDrives(); for (int i = 0; i < 26; i++) if (m >> i & 1) { wchar_t d = (wchar_t)(L'A' + i); Str r = { d, L':', L'\\' }; UINT k = GetDriveType(r.c_str()); Str is = towupper(w[0]) == d ? L"windows" : k == DRIVE_REMOTE ? L"network" : k == DRIVE_CDROM ? L"cd" : k == DRIVE_REMOVABLE ? L"usb" : k == DRIVE_FIXED || k == DRIVE_RAMDISK ? L"other" : L""; if (is == s.where) v.push_back({ driveKey(d), L"" }); } if (v.empty()) why = L"There isn't one just now";
     }
@@ -316,7 +365,7 @@ static bool putBack(Vals to) {          // writes down where it's going first, s
 static bool recoverNow(Str& said) {
     if (!PathFileExists(at(UNFINISHED).c_str())) return false; Vals v; bool ok = readVals(at(UNFINISHED), v); if (!ok) { Vals b; if (readVals(at(BEFORE), b)) { for (auto& x : b) if (oursIs(readVal(x.key, x.name))) v.push_back(x); ok = true; } }       // (it's written whole or not at all, so this is only for a failing disk)
     if (ok) { binSettle(v); ok = writeAll(v, true); } if (ok) { RegFlushKey(HKEY_CURRENT_USER); DeleteFile(at(UNFINISHED).c_str()); int n = 0; for (auto& x : readNow()) n += oursIs(x); if (!n) { DeleteFile(at(APPLIED).c_str()); DeleteFile(at(BEFORE).c_str()); } tidyInUse(); tellWindows(); }
-    said = ok ? L"The last change to Windows' icons was cut short, so they were put back to how they should be." : L"The last change to Windows' icons was cut short and couldn't be put right. Settings \u203A Icons \u203A System Icons has Put Back."; return true;
+    said = ok ? L"The last change to Windows' icons was cut short, so they were put back to how they should be." : L"The last change to Windows' icons was cut short and couldn't be put right. Settings \u203A Windows Customization \u203A System Icons has Put Back."; return true;
 }
 bool sysRecover(Str& said) { if (!PathFileExists(at(UNFINISHED).c_str())) return false; Turn t(0); return t.got && recoverNow(said); }
 
@@ -357,7 +406,7 @@ SysDone sysApply(const SysPlan& plan, const SysLook& look, bool folder, HWND h) 
     if (made.count(L"bin-empty") || made.count(L"bin-full")) { Str bk = DESK + BIN + L"\\DefaultIcon"; Val* n = find(to, bk, L""), * u = find(to, bk, binFull() ? L"full" : L"empty"); if (u->state == 2) { n->state = 2; n->type = u->type; n->data = u->data; } find(before, bk, L"")->touched = true; }
     Vals first; readVals(at(FIRST), first); bool differs = false; for (auto& x : before) if (Val* k = find(first, x.key, x.name)) differs |= !binNow(x) && !k->like(x); Str when = stamp(false), name = stamp(true); Vals changed; for (auto& x : before) if (x.touched) changed.push_back(x); Vals usual; for (auto& x : changed) usual.push_back(*find(own, x.key, x.name));
     if (!writeVals(at(BEFORE), before, when) || !regFile(at(L"Put Back What I Had.reg"), changed) || !regFile(at(L"Put Back Windows' Own Icons.reg"), usual) || differs && !backupBeside(L"Windows Icons\\Icons " + name + L".txt", toText(before, when))) { d.err = L"The record of your icons couldn't be written, so nothing was changed. Check that the drive isn't full."; clearFolder(dir); return d; }
-    writeSafe(at(L"Read Me.txt"), L"StormDock keeps Windows' icon settings here, so they can always be put back.\r\n\r\nIn StormDock: Settings > Icons > System Icons > Put Back.\r\n\r\nIf StormDock won't start: double-click \"Put Back What I Had.reg\" or \"Put Back Windows' Own Icons.reg\", choose Yes, then sign out of Windows and in again. For Documents, Downloads, Music, Pictures and Videos: right-click the folder, then Properties > Customize > Change Icon > Restore Defaults.\r\n\r\nThe icons Windows is using are in the In Use folder. Put Windows' icons back before you delete it.\r\n"); step();
+    writeSafe(at(L"Read Me.txt"), L"StormDock keeps Windows' icon settings here, so they can always be put back.\r\n\r\nIn StormDock: Settings > Windows Customization > System Icons > Put Back.\r\n\r\nIf StormDock won't start: double-click \"Put Back What I Had.reg\" or \"Put Back Windows' Own Icons.reg\", choose Yes, then sign out of Windows and in again. For Documents, Downloads, Music, Pictures and Videos: right-click the folder, then Properties > Customize > Change Icon > Restore Defaults.\r\n\r\nThe icons Windows is using are in the In Use folder. Put Windows' icons back before you delete it.\r\n"); step();
     if (!writeVals(at(UNFINISHED), now, when)) { d.err = L"StormDock couldn't write down what it was about to do, so nothing was changed."; clearFolder(dir); return d; } step();
     bool ok = writeAll(to, true); Str ap = L"Pack=" + plan.pack + L"\r\nWhen=" + when + L"\r\n"; for (auto* g : { &made, &tray }) for (auto& m : *g) ap += L"Slot=" + m.first + L"\r\n"; ok = ok && writeSafe(at(APPLIED), ap); step(); if (ok) { RegFlushKey(HKEY_CURRENT_USER); ok = DeleteFile(at(UNFINISHED).c_str()) != 0; }
     if (!ok) { recoverNow(s0); d.count = 0; d.err = L"Windows wouldn't take one of the changes. " + s0; return d; } step(); if (trayPut(tray)) d.count += (int)tray.size(); else d.err = L"Some of the icons beside the clock couldn't be put in place. The other icons are on."; step();
@@ -400,7 +449,7 @@ SysDone sysMake(const Str& dir, const SysPlan& plan, int kind, const Str& name) 
         auto& r = k.rows[i]; Str f = r.from ? r.spec : kind == SM_FILLED ? r.now : Str(); if (f.empty() || f[0] == L'*' || !shows(f)) continue; SHCreateDirectoryEx(0, (dir + L"\\" + GROUPS[g]).c_str(), 0); if (makeIco(f, dir + L"\\" + GROUPS[g] + L"\\" + slotFile(s) + L".ico")) d.count++; else ok = false;
     }
     ok &= writeSafe(dir + L"\\" + ABOUT, L"[Icon Pack]\r\nName=" + name + L"\r\nMade By=\r\nAbout=\r\n");
-    ok &= writeSafe(dir + L"\\Read Me.txt", L"An icon pack for StormDock's System Icons.\r\n\r\n1.  Put your pictures in these folders, named as in the list below. For example: Desktop\\This PC.ico\r\n2.  Use .ico files, or .png pictures of 256 x 256 with a see-through background. An .ico looks best when it also has 16, 20, 24, 32 and 48.\r\n3.  Make only the ones you want. Windows keeps its own icon for the rest.\r\n4.  Open Icon Pack.txt and fill in the pack's name, and yours if you like.\r\n5.  In StormDock: Settings > Icons > System Icons > Add A Pack. Choose this folder, or a .zip of it.\r\n\r\nSharing it: only share icons you made or may pass on. Icons taken from Windows belong to Microsoft"
+    ok &= writeSafe(dir + L"\\Read Me.txt", L"An icon pack for StormDock's System Icons.\r\n\r\n1.  Put your pictures in these folders, named as in the list below. For example: Desktop\\This PC.ico\r\n2.  Use .ico files, or .png pictures of 256 x 256 with a see-through background. An .ico looks best when it also has 16, 20, 24, 32 and 48.\r\n3.  Make only the ones you want. Windows keeps its own icon for the rest.\r\n4.  Open Icon Pack.txt and fill in the pack's name, and yours if you like.\r\n5.  In StormDock: Settings > Windows Customization > System Icons > Add A Pack. Choose this folder, or a .zip of it.\r\n\r\nSharing it: only share icons you made or may pass on. Icons taken from Windows belong to Microsoft"
         + Str(kind == SM_FILLED ? L", and the ones this template started with are Windows' own, or from the pack you had chosen. Replace or delete them first" : L"") + L".\r\n\r\nThe names\r\n" + list);
     d.ok = ok; if (!ok) d.err = L"Not everything could be written to:\n" + dir; return d;
 }

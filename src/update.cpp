@@ -232,8 +232,8 @@ static HANDLE start(const Str& exe, const Str& extra) {
 // Called as StormDock closes. After an update it starts the new version, makes sure it's running, and goes back to this one if not.
 void updateFinish(HANDLE single) {
     std::lock_guard<std::mutex> l(swapLock); if (health) SetEvent(health); if (!going) return; EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM) -> BOOL { ShowWindow(h, SW_HIDE); return TRUE; }, 0); if (single) CloseHandle(single);
-    Str name = L"Local\\StormDockUpdate" + std::to_wstring(GetCurrentProcessId()), old = beside(L"old"), dud = beside(L"failed"); HANDLE w[2] = { CreateEvent(0, TRUE, FALSE, name.c_str()), start(mePath(), Str(L" --updated ") + appVersion + L" " + name) }; bool ok = false;
+    Str name = L"Local\\StormDockUpdate" + std::to_wstring(GetCurrentProcessId()), old = beside(L"old"), dud = beside(L"failed"); HANDLE w[2] = { CreateEvent(0, TRUE, FALSE, name.c_str()), start(mePath(), Str(L" --as-before --updated ") + appVersion + L" " + name) }; bool ok = false;
     if (w[0] && w[1]) for (ULONGLONG end = GetTickCount64() + 30000, now; (now = GetTickCount64()) < end; ) { DWORD r = MsgWaitForMultipleObjects(2, w, FALSE, (DWORD)(end - now), QS_ALLINPUT); if (r != WAIT_OBJECT_0 + 2) { ok = r == WAIT_OBJECT_0; break; } MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) DispatchMessage(&m); }
     if (ok) { outcome(Str(appVersion) + L" to " + latest.version + L": installed"); return; } if (w[1]) { TerminateProcess(w[1], 1); WaitForSingleObject(w[1], 5000); }
-    record(L"Failed", latest.version); outcome(latest.version + L" didn't start, " + appVersion + L" put back"); move(mePath(), dud, 50); bool back = move(old, mePath(), 50); start(back ? mePath() : old, L" --update-failed " + latest.version); DeleteFile(dud.c_str());
+    record(L"Failed", latest.version); outcome(latest.version + L" didn't start, " + appVersion + L" put back"); move(mePath(), dud, 50); bool back = move(old, mePath(), 50); start(back ? mePath() : old, L" --as-before --update-failed " + latest.version); DeleteFile(dud.c_str());
 }

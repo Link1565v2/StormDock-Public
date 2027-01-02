@@ -15,18 +15,23 @@ extern const SysSlot sysSlots[]; extern const int sysSlotCount;
 
 Str sysPackDir(const Str& pack);                        // "" = the folder they are all in, ending in a backslash
 std::vector<Str> sysPacks();
-struct SysImport { FoundIcons found; bool each = false, own = false; Str name, about; };         // about: the folder its Icon Pack.txt is in. own: from a dock icon set, checked when it went in
-struct SysImported { std::vector<Str> packs, bad; int added = 0, empty = 0; bool stopped = false, full = false; };
+struct SysImport { FoundIcons found; bool each = false, own = false; Str name, about, into; };         // into: a pack that is there already, to add to. about: the folder its Icon Pack.txt is in. own: from a dock icon set, checked when it went in
+struct SysImported { std::vector<Str> packs, bad; int added = 0, empty = 0, doubled = 0; bool stopped = false, full = false, into = false; std::set<Str> before, fresh; };       // into: added to one that was there. before: what was in it. fresh: what came in, in lower case. doubled: left out, as the same picture file was in it
 bool sysImportApart(const FoundIcons&, int& folders);   // is it several packs side by side? folders: how many it would make
 SysImported sysImport(const SysImport&, IconWork&);
 void sysImportUndo(const SysImported&);
-struct SysSetChoice { Str name; std::vector<Str> sets; bool windows = false; };  // one of the dock's icon sets (or the sets one folder was imported as). windows: it has Windows' own icons
-std::vector<SysSetChoice> sysSetChoices();             // those that aren't a pack yet. Background threads only
-SysImported sysImportSet(const SysSetChoice&, IconWork&);
+struct SysSetChoice { Str name; std::vector<Str> sets; bool windows = false, had = false; };  // one of the dock's icon sets (or the sets one folder was imported as). windows: it has Windows' own icons
+std::vector<SysSetChoice> sysSetChoices();             // had: there is a pack of that name already. Background threads only
+SysImported sysImportSet(const SysSetChoice&, IconWork&, const Str& into = L"");
 std::vector<Str> sysPacksRemove(const std::vector<Str>&);        // to the Recycle Bin; the ones still there
 struct SysAbout { Str name, by, about; };                // from a pack's own Icon Pack.txt, if it has one
 SysAbout sysPackAbout(const Str& dir, const wchar_t* file = L"Icon Pack.txt");
 bool packOpen(const Str& file, const Str& dir, IconWork&, Str& err); bool packZip(const Str& dir, const Str& to, Str& err);
+// What a pack has for each of Windows' icons. A pack keeps its own choices, in "Icon Choices.txt", for when it has more than one picture for the same thing
+struct SysChoice { std::vector<Str> from; std::vector<bool> fresh; int use = -1; bool out = false, hand = false; const wchar_t* like = 0; };      // from: every different picture for it, use: the one it gets. out: left out. hand: chosen, not found. like: it has none, and gets this other one's
+struct SysCheck { std::vector<SysChoice> rows; int pictures = 0; };
+SysCheck sysCheck(const Str& pack, const std::set<Str>& fresh);       // background threads only
+bool sysPick(const Str& pack, const Str& id, const Str& what);        // what: a picture (copied in if it's from elsewhere), "-" to leave it out, "" for what StormDock finds
 int sysPackUsed(const Str& pack);                       // how many dock icons have a picture from it
 
 struct SysPlan { Str pack; std::map<Str, Str> own; };   // own: by slot, a picture chosen by hand, or "-" for leave it as it is
